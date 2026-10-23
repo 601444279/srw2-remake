@@ -7,7 +7,7 @@ import { key, pathTo, rangeFrom, reachable, inBounds, MOVE_TYPE_ROW, type Point,
 import type { Action } from "./input.ts";
 import type { DrawState, Overlay, Renderer } from "./render.ts";
 import type { GrowthStats, UI, MenuItem, StatusTab } from "./ui.ts";
-import { Rules, SPIRIT_FLAG, isRepair, rand, rngState, setRngState, type BattleEvent, type Forecast } from "./rules.ts";
+import { Rules, SPIRIT_FLAG, isRepair, rand, rngState, reseedRng, type BattleEvent, type Forecast } from "./rules.ts";
 import { listSaves, readSave, requestLoad, requestNextStage, writeSave, SAVE_VERSION, type SaveData, type SlotId } from "./saves.ts";
 import { strikeSound, type Sfx } from "./sfx.ts";
 import { MUSIC, type Music } from "./music.ts";
@@ -320,7 +320,8 @@ export class Game implements DrawState {
     this.music.preload([this.songs.player, this.songs.enemy, ...new Set(this.players().map((u) => MUSIC.battle(u.pilotId, -1)))]);
     this.rules.jamming = save.jamming;
     this.scouted = new Set(save.scouted ?? []);
-    setRngState(save.rng);
+    // 读档 = 原版的重开机：随机数表重新生成，同样的操作结果可能不同（save.rng 不再恢复）
+    reseedRng();
     this.events.restore(save.events);
     this.phase = "player";
     const first = this.players().find((u) => !u.acted) ?? this.players()[0];

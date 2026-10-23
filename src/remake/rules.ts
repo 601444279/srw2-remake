@@ -24,11 +24,20 @@ crypto.getRandomValues(seed);
 const rng = new OriginalRng(seed);
 export const rand = (n: number) => rng.rand(n);
 
-// 存档用：随机数表和下标（读档后结果和存档时一致）
+// 存档里也记下随机数表和下标（调试、复现用）
 export const rngState = () => ({ mem: Array.from(rng.mem as Uint8Array), index: rng.index as number });
 export function setRngState(s: { mem: number[]; index: number }) {
   rng.mem = Uint8Array.from(s.mem);
   rng.index = s.index;
+}
+
+// 读档时重新生成随机数表，同原版：原版的表在内存 $0300，不进存档，每次开机用电池里的帧计数 $7410 重新生成；
+// 这个计数游戏中每帧 +1，所以「重开机 + 读档」后的结果和存档时不同，可以 SL
+export function reseedRng() {
+  const s = new Uint8Array(128);
+  crypto.getRandomValues(s);
+  rng.mem = s;
+  rng.index = 0;
 }
 
 interface RuleUnit {
