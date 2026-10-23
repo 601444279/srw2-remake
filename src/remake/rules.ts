@@ -220,7 +220,7 @@ export class Rules {
     const hitOnce = (from: Unit, to: Unit, s: Strike, w: Weapon) => {
       const r = resolveStrike({ damage: s.damage, hit: s.hit, weaponKind: w.rangeByte & 0xf0 }, toRule(to), { dist, rand });
       if (r.hit) to.hp = Math.max(0, to.hp - r.damage);
-      events.push({ from, to, weapon: w, hit: r.hit, damage: r.hit ? r.damage : 0, hpAfter: to.hp });
+      events.push({ from, to, weapon: w, hit: r.hit, damage: r.hit ? r.damage : 0, hpAfter: to.hp, nullified: !!r.nullified });
       return to.hp === 0;
     };
     if (hitOnce(attacker, defender, f.attack, weapon)) return events;
@@ -377,6 +377,8 @@ export interface BattleEvent {
   hit: boolean;
   damage: number;
   hpAfter: number;
+  // 守方「远程攻击无效」（特殊能力最高位、距离 ≠ 1）：不掷骰子直接无效，原版显示「间接攻击行不通！」
+  nullified?: boolean;
 }
 
 // AI 选好的攻击：先移动到 to，再用 weapon 打 target

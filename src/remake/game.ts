@@ -1282,7 +1282,7 @@ export class Game implements DrawState {
           e.to.hp = e.hpAfter;
           this.renderer.float(e.to, `-${e.damage}`, "danger");
         } else {
-          this.renderer.float(e.to, "MISS", "dim");
+          this.renderer.float(e.to, e.nullified ? "无效" : "MISS", "dim");
         }
       };
       if (tl) await this.playTimeline(tl, land);
@@ -1293,6 +1293,8 @@ export class Game implements DrawState {
         if (e.hit && !this.skipBattle) this.sfx.hit(sound);
         await land(0);
       }
+      // 远程攻击无效：原版先出旁白「间接攻击行不通！」，再是守方的反应
+      if (e.nullified) { this.ui.battleSay(e.to, NULLIFIED_TEXT, false); await wait(0.7 / this.speed()); }
       this.ui.battleSay(e.to, reactionShout(e.to.pilotId, damageCase(e.hit, e.damage, e.hpAfter, e.to.maxHp)));
       await this.ui.battleStrike(e, 0.75 / this.speed());
       // 攻方打完、守方还活着却没有反击：守方说「无法反击」的台词
@@ -1390,7 +1392,7 @@ export class Game implements DrawState {
           if (tl?.extraHit) this.extraHitSound();
           scene.hit(e.to, e.damage, e.hpAfter, e.hpAfter === 0 ? 1 : Math.min(1, (e.damage / e.to.maxHp) * 2));
         } else {
-          scene.miss(e.to);
+          scene.miss(e.to, e.nullified ? "无效" : "MISS");
         }
       });
       if (e.hpAfter === 0) {
@@ -1402,6 +1404,8 @@ export class Game implements DrawState {
         await wait(0.25 / this.speed());
       } else {
         await wait(0.3 / this.speed());
+        // 远程攻击无效：原版先出旁白「间接攻击行不通！」（画面脚本 0x20#5C，不掷骰子），再是守方的反应
+        if (e.nullified) { scene.narrate(NULLIFIED_TEXT); await wait(0.8 / this.speed()); }
         scene.say(e.to, reactionShout(e.to.pilotId, damageCase(e.hit, e.damage, e.hpAfter, e.to.maxHp)));
         await wait(0.8 / this.speed());
       }
@@ -1979,6 +1983,9 @@ export class Game implements DrawState {
 
 // 变形台词（文本资源 0x37）：当前驾驶员「开机，到位！」（27–29：龙、欧文、路易），
 // 新形态的驾驶员「盖塔N号点火！变形！」（盖塔 30–32，盖塔G 33–35）。其他机体没有专门台词
+// 远程攻击打到「远程攻击无效」的机体（如第 26 关休的 0x5E）时原版窗口里的消息（模拟器实测）
+const NULLIFIED_TEXT = "间接攻击行不通！";
+
 // 状态类精神用完后原版显示的系统消息（资源 0x3F 的编号；模拟器里给杰克逐个换精神实测）：
 // 加速「{机体}的机动性提高 3 ！」、疾风「…提高 5 ！」、瞄准「{机体}的命中率提高 10%！」、必杀「…提高到 100%！」、
 // 回避「躲开了敌人的攻击！」、防守「我们的损伤减少一半！」、强攻「使它增加攻击力1倍！」、热血「…2倍！」、干扰「敌人的命中率减少一半 ！」

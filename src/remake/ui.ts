@@ -566,11 +566,12 @@ export class UI {
   }
 
   // 战斗台词：显示在说话一方的卡片下方，直到下一句
-  battleSay(u: Unit, text: string | null) {
+  // named = false：旁白（不带驾驶员名字），显示在 u 那一栏
+  battleSay(u: Unit, text: string | null, named = true) {
     if (!text) return;
     const box = $("#battle").querySelector(`[data-unit="${u.id}"] .bt-say`) as HTMLElement | null;
     if (!box) return;
-    box.textContent = `${u.pilotName ? `${u.pilotName}：` : ""}${text}`;
+    box.textContent = `${named && u.pilotName ? `${u.pilotName}：` : ""}${text}`;
     box.classList.remove("show");
     void box.offsetWidth;
     box.classList.add("show");

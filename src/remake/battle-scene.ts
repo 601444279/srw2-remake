@@ -386,11 +386,21 @@ export class BattleScene {
     this.shake(a, 2);
   }
 
-  miss(u: Unit) {
+  miss(u: Unit, label = "MISS") {
     const a = this.actor(u);
     const dir = a.side === "left" ? -1 : 1;
     void tween(0.32 / this.speed(), (t) => { a.dx = dir * 10 * Math.sin(Math.PI * t); });
-    this.pop(a, "MISS", "miss");
+    this.pop(a, label, "miss");
+  }
+
+  // 旁白（原版窗口里不带说话人的消息，如「间接攻击行不通！」）
+  narrate(text: string) {
+    $(".bs-face", this.root).innerHTML = "";
+    const t = $(".bs-text", this.root);
+    t.textContent = text;
+    t.classList.remove("show");
+    void t.offsetWidth;
+    t.classList.add("show");
   }
 
   // 击破：慢镜头。闪白、镜头推近被击破的机体，原版的爆炸一团接一团放慢炸开，机体闪烁消失，最后一声大爆炸恢复正常速度
