@@ -64,7 +64,12 @@ export class Music {
     // 换版本：当前曲子用新版本从头放
     if (s.musicStyle !== this.style) {
       this.style = s.musicStyle;
-      if (this.wanted !== null) { const id = this.wanted; this.wanted = null; this.play(id); }
+      if (this.wanted !== null) {
+        const id = this.wanted, once = this.wantedOnce, after = this.after;
+        this.wanted = null;
+        this.play(id, { once });
+        this.after = after;
+      }
     }
   }
 
@@ -94,17 +99,23 @@ export class Music {
     });
   }
 
-  // 现在要放的曲子（战斗音乐放完后接回它）
+  // 现在要放的曲子（战斗音乐放完后接回它）。插曲放到一半时算它要接回的那首
   get playing() {
-    return this.wanted;
+    return this.after ? this.after.resume : this.wanted;
   }
+
+  // 正在放的插曲放完后接回哪首（原版音乐驱动的 $52）
+  private after: { resume: number | null } | null = null;
 
   // 播放某首；正在放的就是这首时什么也不做
   // fade：旧曲淡出秒数；once：只放一遍不循环（关卡标题那种短曲）
-  play(id: number, opts: { fade?: number; once?: boolean } = {}) {
-    if (this.wanted === id) return;
+  // interlude：插曲，放一遍后从头接回之前的曲子（插曲接插曲时接回最早那首）；同一首插曲再放会重新开始
+  play(id: number, opts: { fade?: number; once?: boolean; interlude?: boolean } = {}) {
+    const after = opts.interlude ? { resume: this.playing } : null;
+    if (this.wanted === id && !after) return;
     this.wanted = id;
-    this.wantedOnce = !!opts.once;
+    this.wantedOnce = !!opts.once || !!after;
+    this.after = after;
     this.stopJingle();
     this.fadeOut(opts.fade);
     // 还不能出声时也先下载解码好，一解锁就能马上放
@@ -115,6 +126,7 @@ export class Music {
 
   stop() {
     this.wanted = null;
+    this.after = null;
     this.stopJingle();
     this.fadeOut();
   }
@@ -134,8 +146,9 @@ export class Music {
   async jingle(id: number) {
     const track = tracks.get(id);
     if (!track || !this.ctx || !this.bus || this.ctx.state !== "running") return;
-    const resume = this.wanted;
+    const resume = this.playing;
     this.wanted = null;
+    this.after = null;
     this.fadeOut(0.1);
     this.stopJingle();
     let buffer: AudioBuffer;
@@ -191,7 +204,18 @@ export class Music {
     const gain = this.ctx.createGain();
     src.connect(gain).connect(this.bus);
     src.start();
-    src.onended = () => { if (this.current?.src === src) this.current = null; };
+    // 插曲只放一遍（录音在循环点后面还多录了一段，要截掉），放完接回原来的曲子
+    const after = this.after;
+    if (after && track.loop) src.stop(this.ctx.currentTime + track.loop.end - track.loop.start);
+    src.onended = () => {
+      if (this.current?.src !== src) return;
+      this.current = null;
+      if (after && this.after === after && this.wanted === id) {
+        this.after = null;
+        this.wanted = null;
+        if (after.resume !== null) this.play(after.resume);
+      }
+    };
     this.current = { id, src, gain, startedAt: this.ctx.currentTime };
   }
 }

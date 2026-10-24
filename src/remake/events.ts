@@ -21,7 +21,8 @@ export interface EventApi {
   addUnit(unit: Unit): Promise<void>;
   removeUnit(unit: Unit): Promise<void>;
   wait(seconds: number): Promise<void>;
-  music(kind: "player" | "enemy" | "now", song: number | "stop" | "restore"): void;
+  // interlude：插曲（原版 $C0+n），放一遍后自动接回之前的曲子
+  music(kind: "player" | "enemy" | "now", song: number | "stop" | "restore", interlude?: boolean): void;
   finish(result: "clear" | "gameover" | "ending"): Promise<void>;
   // 地图商店（data/parts.json 的 shops 第 n 项），关店后返回
   openShop(shop: number, unit: Unit): Promise<void>;
@@ -314,14 +315,15 @@ export class StageEvents implements ScriptHost {
   }
   money(amount: number) { this.api.money.value += amount; }
 
-  // 原版换曲代码：$80+n / $C0+n 放第 n 首；FA 停止，FB 恢复当前回合曲，FC / FD 我方 / 敌方回合曲
+  // 原版换曲代码：$80+n 换成第 n 首；$C0+n 插播第 n 首（音乐驱动 $C81F 不记进 $52，放完一遍自动接回 $52 那首，
+  // 援军出现的 $CD 就是这样）；FA 停止，FB 恢复当前回合曲，FC / FD 我方 / 敌方回合曲
   bgm(kind: "player" | "enemy" | "now", track: number) {
     if (kind !== "now") { this.api.music(kind, track & 0x3f); return; }
     if (track === 0xfa) this.api.music("now", "stop");
     else if (track === 0xfb) this.api.music("now", "restore");
     else if (track === 0xfc) this.api.music("player", "restore");
     else if (track === 0xfd) this.api.music("enemy", "restore");
-    else this.api.music("now", track & 0x3f);
+    else this.api.music("now", track & 0x3f, track >= 0xc0);
   }
 
   async wait(frames: number) { await this.api.wait(frames / 60); }

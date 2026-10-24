@@ -142,7 +142,7 @@ export class Game implements DrawState {
       addUnit: (u) => this.addUnit(u),
       removeUnit: (u) => this.removeUnit(u),
       wait: (s) => wait(s / this.speed()),
-      music: (kind, song) => this.scriptMusic(kind, song),
+      music: (kind, song, interlude) => this.scriptMusic(kind, song, interlude),
       finish: (r) => this.finishStage(r),
       openShop: (n) => this.openShop(n),
       refreshUnit: (u) => this.refreshUnit(u),
@@ -205,7 +205,7 @@ export class Game implements DrawState {
   }
 
   // 原版换曲代码交给音乐模块
-  private scriptMusic(kind: "player" | "enemy" | "now", song: number | "stop" | "restore") {
+  private scriptMusic(kind: "player" | "enemy" | "now", song: number | "stop" | "restore", interlude = false) {
     if (song === "stop") { this.music.stop(); return; }
     // playerBgm / enemyBgm 只记下回合曲（原版 $7529 / $752A），到那一方的回合开始时才换
     if (kind !== "now") {
@@ -213,7 +213,7 @@ export class Game implements DrawState {
       else this.songs[kind] = song;
       return;
     }
-    this.music.play(song === "restore" ? this.songs[this.phase] : song);
+    this.music.play(song === "restore" ? this.songs[this.phase] : song, { interlude });
   }
 
   async start() {
