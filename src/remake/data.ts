@@ -93,7 +93,7 @@ export interface Unit {
   spirits: Spirit[];
   // 机师特性（重制版新增）
   trait: Trait | null;
-  // 间章里的改造等级（重制版新增，见 intermission.ts）
+  // 格纳库整备里的改造等级（重制版新增，见 intermission.ts）
   upgrades?: Upgrades;
   // 强化零件加的能力（跟着名册走，见 RosterMember.parts）
   parts?: PartBonus;
@@ -151,7 +151,7 @@ function upgradeWeapon(w: Weapon, up?: Upgrades): Weapon {
   return { ...w, power: { air: add(w.power.air), land: add(w.power.land), sea: add(w.power.sea) } };
 }
 
-// 间章里看的数值：名册里这个人现在（带改造）的能力和武器火力（火力 = 武器 + 强度，同资料页）
+// 格纳库整备里看的数值：名册里这个人现在（带改造）的能力和武器火力（火力 = 武器 + 强度，同资料页）
 export function memberPreview(m: RosterMember, up: Upgrades = m.upgrades ?? { body: 0, weapon: 0 }) {
   const def = units.get(m.unit)!, pilot = pilots.get(m.pilot)!;
   const st = computeStats(def, pilot, m.level, curves);
@@ -440,7 +440,7 @@ export function stageLineup(number: number, rosterMembers: RosterMember[]) {
 }
 
 // 开发测试用：直接从第 n 关开始时，模拟一路打过来的名册。把前面各关脚本里的入队、离队、换机体按顺序走一遍
-// （劝降这类看玩家选择的不算）。像一个正常练级、用间章改造的玩家：等级至少比这一关敌人的平均等级高 5，
+// （劝降这类看玩家选择的不算）。像一个正常练级、用格纳库改造的玩家：等级至少比这一关敌人的平均等级高 5，
 // 机体、武器各改 5 段（只拉到敌人平均等级、不改造的话，后半程连主力都打不过头目）
 export function campaignRoster(n: number): RosterMember[] {
   const team = new Map(INITIAL_ROSTER.map((m) => [m.member, { ...m }]));

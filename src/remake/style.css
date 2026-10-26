@@ -82,7 +82,7 @@ button { text-shadow: inherit; }
 #map { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; text-shadow: none; }
 
 /* 窗口：原版的样式。从外到里各一个原版像素（这里 2px）：白线、黑线、灰线、米色线，然后灰底；圆角 */
-#info, #menu, #forecast, #battle, #result .card, #dialog, #toast, #status .st-card, #battle-scene .bs-card, #battle-scene .bs-msg, #growth .gr-card, #settings, #autotest, #intermission .im-panel {
+#info, #menu, #forecast, #battle, #result .card, #dialog, #toast, #status .st-card, #battle-scene .bs-card, #battle-scene .bs-msg, #growth .gr-card, #settings, #autotest, #intermission .im-panel, #intermission .hb-win {
   --side: var(--ink);
   --fill-a: var(--fc-fill);
   border: 0;
@@ -560,7 +560,7 @@ body.no-mouse #title { cursor: none; }
 #fade { position: fixed; inset: 0; z-index: 14; background: #000; opacity: 0; pointer-events: none; transition: opacity .5s ease; }
 #fade.on { opacity: 1; }
 
-/* 间章：改造机体和武器（intermission.ts） */
+/* 格纳库整备：改造机体和武器（intermission.ts） */
 #intermission { position: fixed; inset: 0; z-index: 30; display: grid; place-items: center; background: var(--scrim); }
 #intermission .im-panel { --side: var(--player); width: min(980px, calc(100vw - 24px)); max-height: calc(100vh - 32px); display: flex; flex-direction: column; gap: 10px; padding: 16px 18px; }
 #intermission header, #intermission footer { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
@@ -588,7 +588,7 @@ body.no-mouse #title { cursor: none; }
 #intermission .im-cost { align-self: flex-end; font: var(--f-num-s); color: var(--label); }
 #intermission .im-go { all: unset; cursor: pointer; padding: 8px 22px; font: var(--f-body); color: var(--ink); background: var(--fc-fill); border-radius: 4px; box-shadow: var(--fc-box); }
 #intermission .im-go:hover { color: var(--accent); }
-/* 出击选择（sortie.ts），和间章共用 #intermission */
+/* 出击选择（sortie.ts），和格纳库共用 #intermission */
 #intermission .so-count { font: var(--f-body); color: var(--dim); }
 #intermission .so-count b { font: var(--f-num-m); color: var(--accent); }
 #intermission .so-count.no { animation: tu-shake .12s linear 3; color: var(--danger); }
@@ -607,7 +607,7 @@ body.no-mouse #title { cursor: none; }
 #intermission .so-row.stay .so-tag { color: var(--dim); }
 #intermission .so-row.absent { cursor: default; opacity: .35; }
 #intermission .so-row.absent .so-tag { color: var(--dim); }
-/* 地图商店（shop.ts），和间章共用 #intermission */
+/* 地图商店（shop.ts），和格纳库共用 #intermission */
 #intermission .im-panel.shop { width: min(640px, calc(100vw - 24px)); }
 #intermission .sh-talk { display: flex; gap: 12px; align-items: center; }
 #intermission .sh-face { flex: none; width: 64px; height: 64px; border: 1px solid var(--edge); background: #000; }
@@ -631,3 +631,27 @@ body.no-mouse #title { cursor: none; }
   #intermission .im-row { grid-template-columns: 1fr; }
   #intermission .sh-pick { grid-template-columns: minmax(0, 1fr) 70px 80px; }
 }
+/* 关与关之间的暂停画面（hub.ts）：原版的排法，黑底上几个窗口——「暂停」、菜单、信息栏、查里的对话窗口 */
+#intermission.hub { background: #000; }
+#intermission .hb { width: min(860px, calc(100vw - 24px)); display: flex; flex-direction: column; gap: 8px; animation: bs-in .3s ease-out; }
+#intermission .hb-head, #intermission .hb-menu { align-self: center; width: min(380px, 100%); }
+#intermission .hb-head { padding: 12px 28px; font: var(--f-title); color: var(--ink); }
+#intermission .hb-menu { display: flex; flex-direction: column; padding: 10px 14px; }
+#intermission .hb-menu button, #intermission .hb-yn button { all: unset; position: relative; padding: 4px 12px 4px 30px; cursor: pointer; font: var(--f-body); color: var(--ink); }
+#intermission .hb-menu button::before, #intermission .hb-yn button::before, #intermission .hb-tab::before { content: ""; position: absolute; left: 8px; top: 50%; width: 14px; height: 14px; margin-top: -7px; background: var(--fc-cursor) center / 14px 14px no-repeat; image-rendering: pixelated; visibility: hidden; }
+#intermission .hb-menu button.on::before, #intermission .hb-yn button.on::before, #intermission .hb-slot.on .hb-tab::before { visibility: visible; }
+#intermission .hb-info { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+#intermission .hb-info .hb-win { display: flex; flex-direction: column; justify-content: center; gap: 4px; min-height: 84px; padding: 10px 20px; font: var(--f-body); color: var(--ink); }
+#intermission .hb-win b { font: var(--f-num-m); color: var(--accent); margin-left: 16px; }
+#intermission .hb-talk-row { display: flex; align-items: flex-end; gap: 8px; }
+#intermission .hb-talk { position: relative; flex: 1; display: flex; gap: 16px; padding: 14px 18px; }
+#intermission .hb-talk.done { cursor: pointer; }
+#intermission .hb-talk .dl-text { min-height: calc(2 * 1.6em); }
+#intermission .hb-talk.done .dl-next { opacity: 1; animation: blink 1s steps(2) infinite; }
+#intermission .hb-yn { display: flex; flex-direction: column; padding: 8px 10px; }
+#intermission .hb-slots { display: flex; flex-direction: column; gap: 8px; }
+#intermission .hb-slot { position: relative; display: flex; flex-direction: column; gap: 6px; padding: 8px 20px 12px; cursor: pointer; text-align: left; font: var(--f-body); color: var(--ink); }
+#intermission .hb-tab { position: relative; align-self: flex-start; padding: 2px 14px 2px 30px; font: var(--f-en); letter-spacing: 2px; color: var(--ink); box-shadow: 0 2px 0 var(--fc-cream); }
+#intermission .hb-slot-row { display: flex; justify-content: space-between; gap: 16px; padding-left: 30px; }
+#intermission .hb-slot-row.empty { justify-content: center; color: var(--dim); }
+@media (max-width: 560px) { #intermission .hb-info { grid-template-columns: 1fr 1fr; } }

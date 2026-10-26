@@ -6,7 +6,7 @@
 import logoUrl from "../../assets/original/title/logo.png";
 import type { Music } from "./music.ts";
 import type { Sfx } from "./sfx.ts";
-import { describeTime, listSaves, type SaveMeta, type SlotId } from "./saves.ts";
+import { describeSave, describeTime, listSaves, type SaveMeta, type SlotId } from "./saves.ts";
 import { settings } from "./settings.ts";
 import { smoothUrl } from "./upscale.ts";
 
@@ -89,7 +89,7 @@ export function showTitle(opts: { music: Music; sfx: Sfx; openSettings: () => vo
       const saves = await listSaves();
       const latest = saves.reduce<SaveMeta | null>((a, b) => (!a || b.savedAt > a.savedAt ? b : a), null);
       show([
-        { label: "继续", detail: latest ? `第${latest.stage}关 第${latest.turn}回合` : undefined, disabled: !latest, run: () => finish({ kind: "load", slot: latest!.slot }) },
+        { label: "继续", detail: latest ? describeSave(latest) : undefined, disabled: !latest, run: () => finish({ kind: "load", slot: latest!.slot }) },
         { label: "新游戏", run: () => finish({ kind: "new" }) },
         { label: "读档", disabled: !saves.length, run: () => loadMenu(saves) },
         { label: "设置", run: () => opts.openSettings() },
@@ -98,7 +98,7 @@ export function showTitle(opts: { music: Music; sfx: Sfx; openSettings: () => vo
     const loadMenu = (saves: SaveMeta[]) => {
       show(saves.map((m) => ({
         label: m.slot === "auto" ? "自动存档" : `存档 ${m.slot}`,
-        detail: `第${m.stage}关 第${m.turn}回合 · ${describeTime(m.savedAt)}`,
+        detail: `${describeSave(m)} · ${describeTime(m.savedAt)}`,
         thumb: m.thumb || undefined,
         run: () => finish({ kind: "load", slot: m.slot }),
       })), () => void mainMenu());

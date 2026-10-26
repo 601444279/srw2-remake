@@ -17,7 +17,10 @@ async function boot() {
   const canvas = document.getElementById("map") as HTMLCanvasElement;
   // 读档是整页重新载入：先看有没有要读的存档，有的话用存档里的关卡、名册和单位
   const pending = takePendingLoad();
-  const save = pending !== null && pending !== "new" ? await readSave(pending) : null;
+  const loaded = pending !== null && pending !== "new" ? await readSave(pending) : null;
+  // 关间存档（过关后在暂停画面存的）：读档回到暂停画面，关卡只是摆在后面
+  const hubSave = loaded && "kind" in loaded ? loaded : null;
+  const save = loaded && !("kind" in loaded) ? loaded : null;
   // 过关进下一关（game.finishStage → requestNextStage）。开发时地址加 ?stage=N 直接从第 N 关开始（初始名册）
   let next = takeNextStage();
   // 自动测试连着打（&chain）时，每进一关记一份；改代码触发整页重载也能从这一关接着跑
@@ -31,7 +34,7 @@ async function boot() {
   const devLevel = import.meta.env.DEV ? Number(devParams.get("lv")) || 0 : 0;
   const devBase = devStage && devStage > 1 ? campaignRoster(devStage) : INITIAL_ROSTER;
   const devRoster = devLevel || devBase !== INITIAL_ROSTER ? devBase.map((m) => ({ ...m, level: Math.max(m.level, devLevel - 1) })) : undefined;
-  const stage = loadStage(save?.stage ?? next?.stage ?? devStage ?? 1, save?.roster ?? next?.roster ?? devRoster, next?.benched);
+  const stage = loadStage(save?.stage ?? hubSave?.stage ?? next?.stage ?? devStage ?? 1, save?.roster ?? hubSave?.roster ?? next?.roster ?? devRoster, next?.benched);
   if (save) stage.units.splice(0, stage.units.length, ...save.units);
   // 旧存档里名册 2 号、4 号弄反了（data.ts fixLegacyRoster），地图上单位的名册号跟着名册改回来
   if (save) for (const u of stage.units) if (u.side === "player" && !u.npc && (u.roster === 2 || u.roster === 4)) {
@@ -126,6 +129,12 @@ async function boot() {
     return;
   }
   if (save) await game.resumeFromSave(save);
+  else if (hubSave) {
+    game.money.value = hubSave.money;
+    game.items = [...hubSave.items];
+    await ui.fade(true, 0);
+    await game.hub(hubSave);
+  }
   else if (next) { game.money.value = next.money; if (next.items) game.items = [...next.items]; await game.start(); }
   else if (pending === "new" || devStage) await game.start();
   else {
