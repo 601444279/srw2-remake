@@ -462,6 +462,11 @@ export class Game implements DrawState {
   }
 
   // 离地高度，起落两头都放缓
+  // 单位移动动画中不画地图光标
+  get hideCursor() {
+    return !!this.anim;
+  }
+
   unitLift(unit: Unit): number {
     const a = this.alt.get(unit) ?? 0;
     return a * a * (3 - 2 * a);

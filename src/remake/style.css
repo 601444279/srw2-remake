@@ -316,7 +316,7 @@ body.story #info, body.story #forecast { display: none !important; }
 #title-card.show { animation: tc .4s ease-out both; }
 @keyframes tc { from { opacity: 0; } to { opacity: 1; } }
 
-#toast { position: fixed; left: 50%; top: 64px; transform: translateX(-50%); padding: 6px 18px; font: var(--f-body); opacity: 0; transition: opacity .15s; pointer-events: none; }
+#toast { position: fixed; left: 50%; top: 64px; transform: translateX(-50%); padding: 14px 28px; font: var(--f-body); white-space: nowrap; opacity: 0; transition: opacity .15s; pointer-events: none; }
 #toast.show { opacity: 1; }
 
 /* 按键提示：底部一条暗色带，键帽是浅色小切角块 */

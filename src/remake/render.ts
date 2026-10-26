@@ -52,6 +52,8 @@ interface UnitFx {
 
 export interface DrawState {
   cursor: Point;
+  // 单位移动中：不画光标（不跟着单位走）
+  hideCursor: boolean;
   overlay: Overlay;
   units: Unit[];
   // 正在移动的单位的显示位置（格子坐标，可以是小数）
@@ -450,7 +452,7 @@ export class Renderer {
 
     this.drawBlasts(s, dt);
     this.drawLock(state.overlay.lock, s);
-    this.drawCursor(this.cursorDraw.x * s, this.cursorDraw.y * s, s);
+    if (!state.hideCursor) this.drawCursor(this.cursorDraw.x * s, this.cursorDraw.y * s, s);
     this.drawMapFx(s, dt);
     this.drawFloats(s, dt);
   }

@@ -112,10 +112,13 @@ export class SettingsPanel {
       try {
         const data = JSON.parse(await f.text()) as Backup;
         await importAll(data);
-        alert(`已导入 ${Object.keys(data.saves ?? {}).filter((k) => k.startsWith("data:")).length} 个存档和设置，马上重新载入`);
         location.reload();
       } catch (e) {
-        alert(`导入失败：${(e as Error).message}`);
+        // 不用浏览器的 alert：失败就在导入按钮上写一下（设置窗口在最上层，提示条会被挡住）
+        console.warn("导入失败", e);
+        const btn = this.dialog.querySelector("[data-io=import]") as HTMLElement;
+        btn.textContent = "失败";
+        setTimeout(() => { if (btn.isConnected) btn.textContent = "导入"; }, 1500);
       }
       file.value = "";
     });

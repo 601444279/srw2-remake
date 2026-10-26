@@ -234,18 +234,23 @@ export class UI {
         </div>
         <div class="gr-bar"><i style="width:${d.barBefore * 100}%"></i></div>
         <div class="gr-next">${d.toNext === null ? "已达到最高等级" : `下一级还需 ${d.toNext}`}</div>
-        ${up ? `<ul class="gr-stats">${statRows}</ul><div class="gr-hint">按确定加快</div>` : ""}
+        ${up ? `<ul class="gr-stats">${statRows}</ul><div class="gr-hint"></div>` : ""}
       </div>`;
     el.hidden = false;
     const bar = el.querySelector(".gr-bar i") as HTMLElement;
     const hint = el.querySelector(".gr-hint");
-    // rush：玩家按了确定，当前这一段立刻做完
+    // rush：玩家按了确定，剩下的动画一下全部做完（再按一次关闭）
     let rush = false, finished = !up, closed = false;
-    const sleep = (s: number) => (rush || closed ? Promise.resolve() : new Promise<void>((r) => setTimeout(r, (s / speed) * 1000)));
+    // 正在等的那一段：按确定时立刻叫醒，不用等它自己走完
+    let wake: (() => void) | null = null;
+    const sleep = (s: number) => (rush || closed ? Promise.resolve() : new Promise<void>((r) => {
+      const t = setTimeout(() => { wake = null; r(); }, (s / speed) * 1000);
+      wake = () => { clearTimeout(t); wake = null; r(); };
+    }));
     let resolveDone!: () => void;
     const done = new Promise<void>((r) => (resolveDone = r));
-    const close = () => { if (closed) return; closed = true; el.hidden = true; el.innerHTML = ""; resolveDone(); };
-    const advance = () => { if (finished) close(); else rush = true; };
+    const close = () => { if (closed) return; closed = true; wake?.(); el.hidden = true; el.innerHTML = ""; resolveDone(); };
+    const advance = () => { if (finished) close(); else { rush = true; wake?.(); } };
     el.onclick = advance;
 
     const run = async () => {
@@ -283,7 +288,6 @@ export class UI {
       const items = [...el.querySelectorAll<HTMLElement>(".gr-stats li")];
       for (const li of items) {
         if (closed) return;
-        rush = false;
         const from = Number(li.dataset.from), to = Number(li.dataset.to);
         const b = li.querySelector("b")!, em = li.querySelector("em")!;
         li.classList.add("active");
@@ -300,11 +304,11 @@ export class UI {
         em.textContent = diff ? `+${diff}` : "";
         li.classList.remove("active");
         li.classList.add(diff ? "up" : "same");
-        rush = false;
         await sleep(0.35);
       }
       finished = true;
-      if (hint) hint.textContent = "按确定继续";
+      // 做完了：原版式的闪烁小箭头，提示可以关
+      if (hint) hint.textContent = "▼";
     };
     void run();
     return { done, advance, close };
@@ -329,11 +333,16 @@ export class UI {
     const card = el.querySelector(".tu-card") as HTMLElement;
     const hint = el.querySelector(".gr-hint")!;
     let rush = false, finished = false, closed = false;
-    const sleep = (s: number) => (rush || closed ? Promise.resolve() : new Promise<void>((r) => setTimeout(r, (s / speed) * 1000)));
+    // 按确定时立刻叫醒正在等的那一段（同升级卡）
+    let wake: (() => void) | null = null;
+    const sleep = (s: number) => (rush || closed ? Promise.resolve() : new Promise<void>((r) => {
+      const t = setTimeout(() => { wake = null; r(); }, (s / speed) * 1000);
+      wake = () => { clearTimeout(t); wake = null; r(); };
+    }));
     let resolveDone!: () => void;
     const done = new Promise<void>((r) => (resolveDone = r));
     const close = () => { if (closed) return; closed = true; el.hidden = true; el.innerHTML = ""; el.className = ""; resolveDone(); };
-    const advance = () => { if (finished) close(); else rush = true; };
+    const advance = () => { if (finished) close(); else { rush = true; wake?.(); } };
     el.onclick = advance;
     const run = async () => {
       hint.textContent = "";
