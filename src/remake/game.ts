@@ -323,6 +323,7 @@ export class Game implements DrawState {
     // 读档 = 原版的重开机：随机数表重新生成，同样的操作结果可能不同（save.rng 不再恢复）
     reseedRng();
     this.events.restore(save.events);
+    this.reboardStray();
     this.phase = "player";
     const first = this.players().find((u) => !u.acted) ?? this.players()[0];
     this.cursor = { x: first.x, y: first.y };
@@ -791,16 +792,18 @@ export class Game implements DrawState {
   }
 
   // 起飞：原版先喊出击台词（文本资源 0x37，按驾驶员和机体查表），再飞到目的地
-  private async launchTo(unit: Unit, to: Point) {
+  private async launchTo(unit: Unit, to: Point, then = () => this.openActionMenu(unit)) {
     this.setMode("busy");
     const shout = launchShout(unit);
     if (shout !== null) await this.playScene({ res: "37", index: shout, who: unit.pilotId });
-    this.moveSelected(to, () => this.openActionMenu(unit));
+    this.moveSelected(to, then);
   }
 
   // 点敌人：原地能打就原地打；否则在移动范围里找能用「移动后可用」武器打到它的最近格
   private quickAttack(unit: Unit, enemy: Unit) {
-    if (unit.weapons.some((w) => this.rules.targetsFor(unit, w, unit, false, [enemy]).length)) {
+    // 正在从母舰起飞的：不能留在母舰格上原地打（会和母舰叠在一格、谁也选不中），一定先飞出去
+    const launching = this.launching === unit && !this.moved;
+    if (!launching && unit.weapons.some((w) => this.rules.targetsFor(unit, w, unit, false, [enemy]).length)) {
       this.chooseWeapon(unit, enemy);
       return;
     }
@@ -813,6 +816,7 @@ export class Game implements DrawState {
       if (unit.weapons.some((w) => this.rules.targetsFor(unit, w, p, true, [enemy]).length)) best = { p, cost };
     }
     if (!best) { this.ui.toast("这回合打不到这个敌人"); return; }
+    if (launching) { void this.launchTo(unit, best.p, () => this.chooseWeapon(unit, enemy)); return; }
     this.moveSelected(best.p, () => this.chooseWeapon(unit, enemy));
   }
 
@@ -847,6 +851,13 @@ export class Game implements DrawState {
   }
 
   // ---------- 母舰：搭载、起飞（docs/notes-rules.md「母舰」）----------
+  // 和母舰叠在同一格、却不在舱里的我方机体（旧版起飞时点敌人原地开打会这样，谁也选不中）：收回舱里
+  private reboardStray() {
+    const ship = this.carrier();
+    if (!ship) return;
+    for (const u of this.units) if (u !== ship && u.side === "player" && !u.npc && onMap(u) && u.x === ship.x && u.y === ship.y) u.aboard = true;
+  }
+
   private aboard() {
     return this.units.filter((u) => u.aboard && u.hp > 0);
   }
@@ -1577,6 +1588,7 @@ export class Game implements DrawState {
     this.turn++;
     this.rules.jamming = false;
     for (const u of this.units) u.acted = false;
+    this.reboardStray();
     this.repairOnBases("player");
     this.turnStartTraits("player");
     this.ui.setTurn(this.turn, "player");

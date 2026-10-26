@@ -104,7 +104,7 @@ export function showHub(opts: {
         roster: structuredClone(roster), money: money.value, items: [...opts.items], flags: [...opts.flags],
       };
       try {
-        await writeSave(n, data, { kind: "hub", stage: opts.stage, turn: 0, title: STAGE_STORY[opts.stage]?.title ?? "", thumb: "", level: averageLevel(roster) });
+        await writeSave(n, data, { kind: "hub", stage: opts.stage, turn: 0, title: `第${opts.stage}关${STAGE_STORY[opts.stage] ? ` ${STAGE_STORY[opts.stage].subtitle}` : ""}`, thumb: "", level: averageLevel(roster) });
       } catch (e) { console.warn("存档失败", e); }
       await refreshSaves();
       latest = n;
@@ -118,7 +118,7 @@ export function showHub(opts: {
     const advance = async () => {
       view = "sub";
       root.classList.remove("hub");
-      const benched = await showSortie({ stage: opts.stage, title: STAGE_STORY[opts.stage]?.title ?? "", roster, sfx, settingsOpen: opts.settingsOpen });
+      const benched = await showSortie({ stage: opts.stage, title: STAGE_STORY[opts.stage]?.subtitle ?? "", roster, sfx, settingsOpen: opts.settingsOpen });
       show();
       if (!benched) { view = "top"; render(); return; }
       // 「加油！」停一下自动走（按键 / 点一下提前）
