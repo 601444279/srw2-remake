@@ -1,6 +1,6 @@
-// 间章（重制版新增，docs/design.md 3.5 / 6.6）：过关之后、下一关之前。用资金改造机体和武器，改造前后数值对比，
-// 再出击。改造等级记在名册上（RosterMember.upgrades），跟着人走到后面的关卡。
-// 键盘：↑↓ 选人，←→ 选机体 / 武器，确定改造一段，「菜单」键或点「下一步」进出击选择（sortie.ts）；鼠标直接点。
+// 格纳库整备（重制版新增，docs/design.md 3.5 / 6.6）：关与关之间的暂停画面（hub.ts）里的一项。用资金改造机体和武器，
+// 改造前后数值对比。改造等级记在名册上（RosterMember.upgrades），跟着人走到后面的关卡。
+// 键盘：↑↓ 选人，←→ 选机体 / 武器，确定改造一段，取消 / 「菜单」键或点「返回」回到暂停画面；鼠标直接点。
 import { MAX_UPGRADE, memberPreview, upgradeCost, type RosterMember } from "./data.ts";
 import { settings } from "./settings.ts";
 import type { Sfx } from "./sfx.ts";
@@ -10,7 +10,6 @@ type Part = "body" | "weapon";
 export function showIntermission(opts: {
   roster: RosterMember[];
   money: { value: number };
-  cleared: number;
   sfx: Sfx;
   settingsOpen: () => boolean;
 }): Promise<void> {
@@ -81,13 +80,13 @@ export function showIntermission(opts: {
       root.innerHTML = `
         <div class="im-panel">
           <header>
-            <div><b>间章</b><small>第 ${opts.cleared} 关结束 · 出击前可以改造机体和武器</small></div>
+            <div><b>格纳库整备</b></div>
             <div class="im-money">资金 <b>${money.value * 10}G</b></div>
           </header>
           <div class="im-list">${cards}</div>
           <footer>
-            <span class="im-hint">↑↓ 选机体　←→ 选机体 / 武器　确定 改造一段</span>
-            <button class="im-go">下一步：出击选择</button>
+            <span></span>
+            <button class="im-go">返回</button>
           </footer>
         </div>`;
       root.querySelectorAll<HTMLButtonElement>(".im-cell").forEach((b) => {
@@ -105,7 +104,7 @@ export function showIntermission(opts: {
       if (a === "up" || a === "down") { row = (row + (a === "up" ? -1 : 1) + members.length) % members.length; sfx.ui("move"); render(); }
       else if (a === "left" || a === "right") { part = part === "body" ? "weapon" : "body"; sfx.ui("move"); render(); }
       else if (a === "confirm" && !e.repeat) buy(row, part);
-      else if (a === "menu") { sfx.ui("ok"); done(); }
+      else if (a === "menu" || a === "cancel") { sfx.ui("ok"); done(); }
     };
     addEventListener("keydown", onKey, true);
     render();

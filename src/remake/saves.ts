@@ -1,4 +1,4 @@
-// 存档：自动存档（每个我方回合开始）+ 3 个手动存档位。存在浏览器的 IndexedDB 里
+// 存档：自动存档（每个我方回合开始）+ 3 个手动存档位。手动存档位也可以存关与关之间（暂停画面，hub.ts）的「关间存档」。存在浏览器的 IndexedDB 里
 // （带截图的存档有几十 KB，localStorage 不够稳）。
 import type { RosterMember, Unit } from "./data.ts";
 import type { EventsState } from "./events.ts";
@@ -24,13 +24,31 @@ export interface SaveData {
   scouted?: number[];
 }
 
+// 关间存档：过关后在暂停画面存的，读档回到暂停画面。stage 是下一关
+export interface HubSave {
+  version: number;
+  kind: "hub";
+  stage: number;
+  roster: RosterMember[];
+  money: number;
+  items: number[];
+  flags: number[];
+}
+
 export interface SaveMeta {
   slot: SlotId;
+  kind?: "hub";
   savedAt: number;
   stage: number;
   turn: number;
   title: string;
   thumb: string;
+  // 名册平均等级（暂停画面的存档位显示；旧存档没有）
+  level?: number;
+}
+
+export function describeSave(m: SaveMeta) {
+  return m.kind === "hub" ? `第${m.stage}关 出击前` : `第${m.stage}关 第${m.turn}回合`;
 }
 
 const DB = "srw2-remake";
@@ -54,13 +72,13 @@ async function run<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRe
   });
 }
 
-export async function writeSave(slot: SlotId, data: SaveData, meta: Omit<SaveMeta, "slot" | "savedAt">) {
+export async function writeSave(slot: SlotId, data: SaveData | HubSave, meta: Omit<SaveMeta, "slot" | "savedAt">) {
   await run("readwrite", (s) => s.put(data, `data:${slot}`));
   await run("readwrite", (s) => s.put({ ...meta, slot, savedAt: Date.now() }, `meta:${slot}`));
 }
 
-export async function readSave(slot: SlotId): Promise<SaveData | null> {
-  const d = (await run("readonly", (s) => s.get(`data:${slot}`))) as SaveData | undefined;
+export async function readSave(slot: SlotId): Promise<SaveData | HubSave | null> {
+  const d = (await run("readonly", (s) => s.get(`data:${slot}`))) as SaveData | HubSave | undefined;
   return d && d.version === SAVE_VERSION ? d : null;
 }
 

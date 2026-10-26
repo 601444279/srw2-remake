@@ -1,6 +1,6 @@
-// 出击选择（重制版新增，docs/design.md 4.4 / 6.6）：间章改造之后、进下一关之前。
+// 出击选择（重制版新增，docs/design.md 4.4 / 6.6）：暂停画面（hub.ts）选「向下一站前进」之后、进下一关之前。
 // 名单是这一关原版的出场名单（data.ts stageLineup），主角和剧情上不能少的人锁定出场，其余可以留下待命。
-// 可按原版顺序 / 等级 / HP / 击坠数排序。键盘：↑↓ 选人，←→ 换排序，确定 出击 / 待命，「菜单」键或点「出击」开始。
+// 可按原版顺序 / 等级 / HP / 击坠数排序。键盘：↑↓ 选人，←→ 换排序，确定 出击 / 待命，「菜单」键或点「出击」开始，取消回到暂停画面。
 import { memberPreview, stageLineup, type RosterMember } from "./data.ts";
 import { settings } from "./settings.ts";
 import type { Sfx } from "./sfx.ts";
@@ -12,14 +12,14 @@ const SORTS = [
   { label: "击坠数", key: (m: RosterMember) => -(m.kills ?? 0) },
 ];
 
-// 返回没选上的名册号
+// 返回没选上的名册号；取消返回 null
 export function showSortie(opts: {
   stage: number;
   title: string;
   roster: RosterMember[];
   sfx: Sfx;
   settingsOpen: () => boolean;
-}): Promise<number[]> {
+}): Promise<number[] | null> {
   const { roster, sfx } = opts;
   const root = document.getElementById("intermission")!;
   root.hidden = false;
@@ -33,14 +33,17 @@ export function showSortie(opts: {
     return members.map((m, i) => ({ m, i })).sort((a, b) => s.key(a.m) - s.key(b.m) || a.i - b.i).map((x) => x.m);
   };
 
-  return new Promise<number[]>((resolve) => {
-    const done = () => {
-      if (benched.size === members.length) { flash(); return; }
-      sfx.ui("ok");
+  return new Promise<number[] | null>((resolve) => {
+    const close = (v: number[] | null) => {
       removeEventListener("keydown", onKey, true);
       root.hidden = true;
       root.innerHTML = "";
-      resolve([...benched]);
+      resolve(v);
+    };
+    const done = () => {
+      if (benched.size === members.length) { flash(); return; }
+      sfx.ui("ok");
+      close([...benched]);
     };
     const toggle = (m: RosterMember) => {
       if (forced.has(m.member)) return;
@@ -84,8 +87,8 @@ export function showSortie(opts: {
             ${absent.map((m) => line(m, false, "absent")).join("")}
           </div>
           <footer>
-            <span class="im-hint">↑↓ 选人　←→ 排序　确定 出击 / 待命</span>
-            <button class="im-go">出击：第 ${opts.stage} 关</button>
+            <button class="im-go so-back">返回</button>
+            <button class="im-go">出击</button>
           </footer>
         </div>`;
       root.querySelectorAll<HTMLButtonElement>(".so-row:not(.absent)").forEach((b) => {
@@ -98,7 +101,8 @@ export function showSortie(opts: {
       root.querySelectorAll<HTMLButtonElement>(".so-sort").forEach((b) => {
         b.onclick = () => { sort = Number(b.dataset.s); row = 0; sfx.ui("move"); render(); };
       });
-      (root.querySelector(".im-go") as HTMLButtonElement).onclick = done;
+      (root.querySelector(".im-go:not(.so-back)") as HTMLButtonElement).onclick = done;
+      (root.querySelector(".so-back") as HTMLButtonElement).onclick = () => { sfx.ui("move"); close(null); };
       root.querySelector(".so-row.on")?.scrollIntoView({ block: "nearest" });
     };
 
@@ -111,6 +115,7 @@ export function showSortie(opts: {
       else if (a === "left" || a === "right") { sort = (sort + (a === "left" ? -1 : 1) + SORTS.length) % SORTS.length; row = 0; sfx.ui("move"); render(); }
       else if (a === "confirm" && !e.repeat) toggle(order()[row]);
       else if (a === "menu") done();
+      else if (a === "cancel") { sfx.ui("move"); close(null); }
     };
     addEventListener("keydown", onKey, true);
     render();

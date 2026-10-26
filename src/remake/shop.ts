@@ -1,7 +1,7 @@
 // 地图商店（原版第 2、5、8 关等的格子商店，docs/notes-events.md「商店和工具」）：单位走到商店格上选「待命」打开。
 // 内容照原版：米拉的头像和台词（问候 → 需要什么 → 要买吗 → 还要什么吗 → 道别；钱不够、带不下各一句，乔有自己那套）、
 // 每家店 4 种零件和价格、零件说明；选一个零件先问「要买吗？」再买。买的零件全队共用，在地图菜单「工具」里用。
-// 画面换成重制版的面板（和间章共用 #intermission 的样式）。键盘：↑↓ 选零件，确定 选 / 买，取消 不买 / 离开；鼠标直接点
+// 画面换成重制版的面板（和格纳库共用 #intermission 的样式）。键盘：↑↓ 选零件，确定 选 / 买，取消 不买 / 离开；鼠标直接点
 import { PARTS, MAX_ITEMS, type Shop } from "./parts.ts";
 import { loadScene, portraitUrl } from "./story.ts";
 import { settings } from "./settings.ts";

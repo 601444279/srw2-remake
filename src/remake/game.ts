@@ -1,22 +1,21 @@
 // 游戏流程：我方回合（移动、攻击、精神、待机）、敌方回合、剧情。
 // 战斗、命中、伤害、经验等规则在 rules.ts 里调用原版规则代码；
 // 关卡事件（对话、援军、胜负、过关）和敌人 AI 由原版脚本驱动，见 events.ts。
-import { applyLevel, expProgress, hasStage, expToNext, formIndexOf, formsOf, isCarrier, launchShout, mechName, onMap, pilotForForm, transformUnit, type PersuadeEntry, type Stage, type Unit, type Weapon } from "./data.ts";
+import { applyLevel, expProgress, hasStage, expToNext, formIndexOf, formsOf, isCarrier, launchShout, mechName, onMap, pilotForForm, transformUnit, type PersuadeEntry, type RosterMember, type Stage, type Unit, type Weapon } from "./data.ts";
 import { StageEvents } from "./events.ts";
 import { key, pathTo, rangeFrom, reachable, inBounds, MOVE_TYPE_ROW, type Point, type Reach } from "./grid.ts";
 import type { Action } from "./input.ts";
 import type { DrawState, Overlay, Renderer } from "./render.ts";
 import type { GrowthStats, UI, MenuItem, StatusTab } from "./ui.ts";
 import { Rules, SPIRIT_FLAG, isRepair, rand, rngState, reseedRng, type BattleEvent, type Forecast } from "./rules.ts";
-import { listSaves, readSave, requestLoad, requestNextStage, writeSave, SAVE_VERSION, type SaveData, type SlotId } from "./saves.ts";
+import { describeSave, listSaves, readSave, requestLoad, requestNextStage, writeSave, SAVE_VERSION, type SaveData, type SlotId } from "./saves.ts";
 import { strikeSound, type Sfx } from "./sfx.ts";
 import { MUSIC, type Music } from "./music.ts";
 import { settings, TEXT_SPEEDS } from "./settings.ts";
 import { attackShout, damageCase, reactionShout } from "./shouts.ts";
 import { traitOf, type Trait } from "./traits.ts";
 import { levelForExp } from "./stats.ts";
-import { showIntermission } from "./intermission.ts";
-import { showSortie } from "./sortie.ts";
+import { averageLevel, showHub } from "./hub.ts";
 import { showShop } from "./shop.ts";
 import { PARTS, SHOPS, STAT_LABEL, applyStat, emptyItems, pickColumn, usableOn, type Part } from "./parts.ts";
 import { AutoPilot } from "./autopilot.ts";
@@ -305,6 +304,7 @@ export class Game implements DrawState {
       turn: this.turn,
       title: `第${this.stage.number}关${story ? ` ${story.subtitle}` : ""}`,
       thumb: this.renderer.thumbnail(),
+      level: averageLevel(this.currentRoster()),
     });
     if (slot !== "auto") this.ui.toast("已存档");
   }
@@ -340,7 +340,7 @@ export class Game implements DrawState {
       const m = metas.find((x) => x.slot === slot);
       return {
         label: `存档 ${slot}`,
-        detail: m ? `第${m.stage}关 第${m.turn}回合` : "空",
+        detail: m ? describeSave(m) : "空",
         run: async () => {
           try { await this.saveTo(slot); } catch (e) { console.warn(e); this.ui.toast("存档失败"); }
           this.setMode("browse");
@@ -355,7 +355,7 @@ export class Game implements DrawState {
     const metas = await listSaves();
     const items: MenuItem[] = metas.map((m) => ({
       label: m.slot === "auto" ? "自动存档" : `存档 ${m.slot}`,
-      detail: `第${m.stage}关 第${m.turn}回合`,
+      detail: describeSave(m),
       run: () => requestLoad(m.slot),
     }));
     if (!items.length) { this.ui.toast("还没有存档"); onCancel(); return; }
@@ -372,7 +372,7 @@ export class Game implements DrawState {
         this.inStartMenu = true;
         this.setMode("menu");
         this.ui.openMenu([
-          { label: "继续", detail: `第${latest.stage}关 第${latest.turn}回合`, run: () => requestLoad(latest.slot) },
+          { label: "继续", detail: describeSave(latest), run: () => requestLoad(latest.slot) },
           { label: "读档", run: () => void this.openLoadMenu(show) },
           { label: "新游戏", run: () => { this.inStartMenu = false; resolve(); void this.start(); } },
         ], innerWidth / 2 - 90, innerHeight / 2 - 60, show);
@@ -1659,30 +1659,40 @@ export class Game implements DrawState {
     this.setMode("over");
     this.ui.closeMenu(false);
     this.ui.hideForecast();
-    const lines = [`回合数　${this.turn}`, `资金　${this.money.value * 10}G`];
     await wait(0.6);
     // 过关：带着名册进下一关（等级、经验、当前形态都带过去；被击破的也回来，和原版一样修好再出击）
     const nextStage = this.stage.number + 1;
     if (result === "clear" && hasStage(nextStage)) {
-      const roster = this.stage.roster.map((m) => ({ ...m }));
-      for (const u of this.units) {
-        if (u.side !== "player" || u.npc || u.roster == null) continue;
-        const m = roster.find((r) => r.member === u.roster);
-        if (m) Object.assign(m, { unit: u.unitId, pilot: u.pilotId, level: u.levelIndex, exp: u.exp, kills: u.kills ?? 0, parts: u.parts });
-      }
-      const go = (benched?: number[]) => requestNextStage({ stage: nextStage, roster, money: this.money.value, items: this.items, benched, flags: this.events.globalFlags() });
-      // 自动测试带 &chain：不进间章，自己接着打下一关
-      if (chain) { this.ui.showResult(true, lines, () => go(), `进入第 ${nextStage} 关`); setTimeout(go, 800); return; }
-      // 过关 → 间章（改造）→ 出击选择 → 出击下一关
-      this.ui.showResult(true, lines, async () => {
-        this.ui.hideResult();
-        const settingsOpen = () => !!(document.getElementById("settings") as HTMLDialogElement | null)?.open;
-        await showIntermission({ roster, money: this.money, cleared: this.stage.number, sfx: this.sfx, settingsOpen });
-        go(await showSortie({ stage: nextStage, title: STAGE_STORY[nextStage]?.title ?? "", roster, sfx: this.sfx, settingsOpen }));
-      }, "进入间章");
+      const next = { stage: nextStage, roster: this.currentRoster(), items: this.items, flags: this.events.globalFlags() };
+      // 自动测试带 &chain：不进暂停画面，自己接着打下一关
+      if (chain) { setTimeout(() => requestNextStage({ ...next, money: this.money.value }), 800); return; }
+      // 过关 → 暂停画面（格纳库整备 / 存储数据 / 向下一站前进 → 出击选择）→ 出击下一关
+      await this.ui.fade(true, 0.4);
+      await this.hub(next);
       return;
     }
+    const lines = [`回合数　${this.turn}`, `资金　${this.money.value * 10}G`];
     this.ui.showResult(result !== "gameover", lines, () => location.reload(), result === "gameover" ? "回到标题" : "再玩一次");
+  }
+
+  // 名册带上地图上我方单位现在的样子（等级、经验、形态、击坠数、零件）
+  private currentRoster() {
+    const roster = this.stage.roster.map((m) => ({ ...m }));
+    for (const u of this.units) {
+      if (u.side !== "player" || u.npc || u.roster == null) continue;
+      const m = roster.find((r) => r.member === u.roster);
+      if (m) Object.assign(m, { unit: u.unitId, pilot: u.pilotId, level: u.levelIndex, exp: u.exp, kills: u.kills ?? 0, parts: u.parts });
+    }
+    return roster;
+  }
+
+  // 关与关之间的暂停画面（hub.ts）：过关后、读关间存档后都从这里进下一关。原版这里放剧情曲（9 号）
+  async hub(next: { stage: number; roster: RosterMember[]; items: number[]; flags: number[] }) {
+    this.setMode("over");
+    this.music.play(STORY_BGM);
+    const settingsOpen = () => !!(document.getElementById("settings") as HTMLDialogElement | null)?.open;
+    const benched = await showHub({ ...next, money: this.money, sfx: this.sfx, settingsOpen });
+    requestNextStage({ ...next, money: this.money.value, benched });
   }
 
   // ---------- 目标选择 ----------
