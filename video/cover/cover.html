@@ -1,0 +1,159 @@
+<!doctype html>
+<!--
+  B站视频封面模板（1920×1080）。每集改 URL 参数即可：
+    cover.html?ep=02&sub=还原战斗公式&robots=126,029,114&map=stage05
+  size   43 = 4:3 版（1440×1080），B站投稿时单独上传；默认 16:9
+  ep     集数（显示为 EP.02）
+  sub    本集标题（黄色条）
+  note   本集标题下的一行小字（可省略）
+  robots 三台机体的战斗大图编号（assets/original/battle/units/NNN.png），中间那台最大
+  map    背景地图（extracted/maps/NAME.png）
+  渲染：node video/cover/render.js（见 README）
+-->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>SRW2 Remake Cover</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@700;900&family=Press+Start+2P&display=block" rel="stylesheet">
+<style>
+  :root {
+    --navy: #0b1030;
+    --red: #e8262d;
+    --yellow: #ffd400;
+    --white: #ffffff;
+    --cn: "Noto Sans SC", "PingFang SC", "Hiragino Sans GB", sans-serif;
+    --px: "Press Start 2P", monospace;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 1920px; height: 1080px; overflow: hidden; background: var(--navy); }
+  #cover { position: relative; width: 1920px; height: 1080px; overflow: hidden; font-family: var(--cn); color: var(--white); }
+
+  /* 背景：原版关卡地图，放大、倾斜、压暗 */
+  .map {
+    position: absolute; left: 50%; top: 50%; width: 3200px; height: 2400px;
+    transform: translate(-50%, -50%) rotate(-12deg);
+    background-size: 1024px 1280px; image-rendering: pixelated;
+    filter: saturate(1.3) brightness(.75);
+  }
+  .shade {
+    position: absolute; inset: 0;
+    background:
+      linear-gradient(90deg, rgba(8,10,36,.97) 0%, rgba(8,10,36,.92) 38%, rgba(8,10,36,.55) 62%, rgba(8,10,36,.45) 100%),
+      radial-gradient(ellipse 60% 70% at 72% 55%, rgba(255,90,40,.35), transparent 70%);
+  }
+  .scan {
+    position: absolute; inset: 0; pointer-events: none;
+    background: repeating-linear-gradient(0deg, rgba(0,0,0,.18) 0 2px, transparent 2px 5px);
+  }
+  /* 斜向色带 */
+  .band { position: absolute; height: 120px; width: 2600px; left: -300px; transform: rotate(-12deg); }
+  .band.red { top: 860px; background: var(--red); box-shadow: 0 0 0 10px var(--yellow); }
+
+  /* 机体：原版像素放大，白描边 + 投影，像贴纸 */
+  .robot {
+    position: absolute; image-rendering: pixelated;
+    filter:
+      drop-shadow(5px 0 0 #000) drop-shadow(-5px 0 0 #000) drop-shadow(0 5px 0 #000) drop-shadow(0 -5px 0 #000)
+      drop-shadow(0 0 28px rgba(255,210,80,.55))
+      drop-shadow(14px 18px 0 rgba(0,0,0,.6));
+  }
+  /* 位置按脚底中点对齐，大小由 JS 按整数倍放大保证像素清晰 */
+  .robot.l { --x: 1195px; --y: 820px; --k: 6; }
+  .robot.c { --x: 1465px; --y: 760px; --k: 8; z-index: 2; }
+  .robot.r { --x: 1725px; --y: 830px; --k: 5; }
+
+  /* 4:3 版（size=43，1440×1080）：机体缩小挤到右侧 */
+  body.s43, body.s43 #cover { width: 1440px; }
+  body.s43 .robot.l { --x: 1120px; --y: 640px; --k: 4; }
+  body.s43 .robot.r { --x: 1300px; --y: 660px; --k: 4; }
+  body.s43 .robot.c { --x: 1235px; --y: 1030px; --k: 6; }
+  body.s43 .ep { top: 660px; }
+  body.s43 .note { top: 820px; font-size: 38px; }
+
+  /* 文字 */
+  .copy { position: absolute; left: 90px; top: 150px; z-index: 3; }
+  .tag {
+    display: inline-flex; align-items: center; gap: 18px;
+    font-family: var(--px); font-size: 26px; color: var(--yellow); letter-spacing: 2px;
+  }
+  .tag i { width: 18px; height: 18px; background: var(--red); display: inline-block; }
+  .title { margin-top: 26px; line-height: 1; font-weight: 900; }
+  .title .s { font-size: 96px; display: block; letter-spacing: 4px; }
+  .title .b { font-size: 156px; display: block; margin-top: 10px; letter-spacing: -2px; }
+  .stroke { -webkit-text-stroke: 14px #000; paint-order: stroke fill; text-shadow: 10px 10px 0 var(--red); }
+  .remake {
+    display: inline-block; margin-top: 30px; padding: 6px 30px 12px;
+    background: var(--red); font-size: 128px; letter-spacing: 16px; font-weight: 900; transform: skewX(-10deg);
+    box-shadow: 10px 10px 0 #000;
+  }
+  .remake span { display: inline-block; transform: skewX(10deg); }
+
+  .ep { position: absolute; left: 90px; top: 720px; z-index: 3; display: flex; align-items: stretch; }
+  .ep .no {
+    font-family: var(--px); font-size: 58px; line-height: 1; padding: 28px 26px 22px;
+    background: #fff; color: var(--navy); box-shadow: 10px 10px 0 #000;
+  }
+  .ep .sub {
+    font-size: 86px; font-weight: 900; line-height: 1; padding: 14px 34px 20px; margin-left: -2px;
+    background: var(--yellow); color: #111; box-shadow: 10px 10px 0 #000; white-space: nowrap;
+  }
+  .note {
+    position: absolute; left: 96px; top: 800px; z-index: 3;
+    font-size: 44px; font-weight: 700; color: #fff;
+    -webkit-text-stroke: 8px #000; paint-order: stroke fill;
+  }
+</style>
+</head>
+<body>
+<div id="cover">
+  <div class="map" id="map"></div>
+  <div class="shade"></div>
+  <div class="band red"></div>
+  <img class="robot l" id="r0" alt="">
+  <img class="robot r" id="r2" alt="">
+  <img class="robot c" id="r1" alt="">
+  <div class="scan"></div>
+
+  <div class="copy">
+    <div class="title">
+      <span class="s stroke">第2次</span>
+      <span class="b stroke">超级机器人大战</span>
+    </div>
+    <div class="remake"><span>重制</span></div>
+  </div>
+
+  <div class="ep">
+    <div class="no" id="ep">EP.01</div>
+    <div class="sub" id="sub">从 ROM 开始</div>
+  </div>
+  <div class="note" id="note"></div>
+</div>
+<script>
+  const q = new URLSearchParams(location.search);
+  const root = '../../';
+  if (q.get('size') === '43') document.body.classList.add('s43');
+  const ep = q.get('ep') || '01';
+  document.getElementById('ep').textContent = 'EP.' + ep.padStart(2, '0');
+  document.getElementById('sub').textContent = q.get('sub') || '从 ROM 开始';
+  document.getElementById('note').textContent = q.get('note') || '';
+  const robots = (q.get('robots') || '029,126,114').split(',');
+  robots.forEach((id, i) => {
+    const im = document.getElementById('r' + i);
+    im.onload = () => {
+      const cs = getComputedStyle(im), k = +cs.getPropertyValue('--k');
+      const w = im.naturalWidth * k, h = im.naturalHeight * k;
+      im.style.width = w + 'px';
+      im.style.left = parseFloat(cs.getPropertyValue('--x')) - w / 2 + 'px';
+      im.style.top = parseFloat(cs.getPropertyValue('--y')) - h + 'px';
+    };
+    im.src = `${root}assets/original/battle/units/${id.trim().padStart(3, '0')}.png`;
+  });
+  document.getElementById('map').style.backgroundImage =
+    `url(${root}extracted/maps/${q.get('map') || 'stage01'}.png)`;
+  // 渲染脚本等这个标记再截图
+  Promise.all([document.fonts.ready, ...[...document.images].map(im => im.decode().catch(() => {}))])
+    .then(() => document.body.dataset.ready = '1');
+</script>
+</body>
+</html>
