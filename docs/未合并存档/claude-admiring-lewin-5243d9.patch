@@ -1,0 +1,1183 @@
+From 8d09bffe38b296e75de4c1bed1fe0e3a336b99f7 Mon Sep 17 00:00:00 2001
+From: BoomingJelly <601444279@qq.com>
+Date: Fri, 23 Oct 2026 16:15:27 +0800
+Subject: [PATCH 1/4] Load reseeds the RNG like the original's power-on, so
+ save/load can change hit rolls
+
+The original keeps its RNG table in RAM ($0300) and seeds it at power-on from the battery-backed
+frame counter $7410, so reset + load gives a different sequence. The remake used to restore the
+saved RNG state, making every reload identical.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ docs/notes-rules.md |  3 ++-
+ src/remake/game.ts  |  5 +++--
+ src/remake/rules.ts | 11 ++++++++++-
+ 3 files changed, 15 insertions(+), 4 deletions(-)
+
+diff --git a/docs/notes-rules.md b/docs/notes-rules.md
+index a111252..ad9875d 100644
+--- a/docs/notes-rules.md
++++ b/docs/notes-rules.md
+@@ -284,7 +284,8 @@ d = min(d, 14)
+ - 新值 = 表[i − $6E] XOR 表[i − $30]（往回第 55 个、第 24 个字），写回表[i]
+ - `rand(n)` = 新值低字节 mod n（所以 `rand(100)` 里 0–55 的概率略高：256 mod 100 = 56）
+ - 开机时用 `$7410`（存档里的帧计数）和 ROM `$F800` 的 128 字节初始化（`$C33C`）
+-- **地图上的光标、菜单操作不消耗随机数**；标题画面每帧调用；战斗动画（`rand(2)`、`rand(3)` 等）、命中判定、敌人移动的平局、精神伤害会消耗。读档后重复同样的操作结果完全相同，不能靠读档刷命中，只能换一种操作顺序
++- **地图上的光标、菜单操作不消耗随机数**；战斗动画（`rand(2)`、`rand(3)` 等）、命中判定、敌人移动的平局、精神伤害会消耗。实测标题画面停留的帧数不影响随机数表（停 0 / 1 / 37 / 120 帧，进关后表和下标完全相同）
++- **随机数表不进存档**：表在内存 `$0300`，只在开机时用 `$7410` 生成；`$7410` 在电池 SRAM 里、游戏中每帧 +1，所以「重开机 + 读档」后种子和存档时不同，同样的操作结果会变（可以 SL）。同一次开机里不重开机，同样的操作结果相同。重制版读档时重新生成随机数表（`reseedRng`），对应原版的重开机
+ 
+ ## 7. 验证
+ 
+diff --git a/src/remake/game.ts b/src/remake/game.ts
+index c7e0efc..50aef6d 100644
+--- a/src/remake/game.ts
++++ b/src/remake/game.ts
+@@ -7,7 +7,7 @@ import { key, pathTo, rangeFrom, reachable, inBounds, MOVE_TYPE_ROW, type Point,
+ import type { Action } from "./input.ts";
+ import type { DrawState, Overlay, Renderer } from "./render.ts";
+ import type { GrowthStats, UI, MenuItem, StatusTab } from "./ui.ts";
+-import { Rules, SPIRIT_FLAG, isRepair, rand, rngState, setRngState, type BattleEvent, type Forecast } from "./rules.ts";
++import { Rules, SPIRIT_FLAG, isRepair, rand, rngState, reseedRng, type BattleEvent, type Forecast } from "./rules.ts";
+ import { listSaves, readSave, requestLoad, requestNextStage, writeSave, SAVE_VERSION, type SaveData, type SlotId } from "./saves.ts";
+ import { strikeSound, type Sfx } from "./sfx.ts";
+ import { MUSIC, type Music } from "./music.ts";
+@@ -320,7 +320,8 @@ export class Game implements DrawState {
+     this.music.preload([this.songs.player, this.songs.enemy, ...new Set(this.players().map((u) => MUSIC.battle(u.pilotId, -1)))]);
+     this.rules.jamming = save.jamming;
+     this.scouted = new Set(save.scouted ?? []);
+-    setRngState(save.rng);
++    // 读档 = 原版的重开机：随机数表重新生成，同样的操作结果可能不同（save.rng 不再恢复）
++    reseedRng();
+     this.events.restore(save.events);
+     this.phase = "player";
+     const first = this.players().find((u) => !u.acted) ?? this.players()[0];
+diff --git a/src/remake/rules.ts b/src/remake/rules.ts
+index e637f26..fd407c6 100644
+--- a/src/remake/rules.ts
++++ b/src/remake/rules.ts
+@@ -24,13 +24,22 @@ crypto.getRandomValues(seed);
+ const rng = new OriginalRng(seed);
+ export const rand = (n: number) => rng.rand(n);
+ 
+-// 存档用：随机数表和下标（读档后结果和存档时一致）
++// 存档里也记下随机数表和下标（调试、复现用）
+ export const rngState = () => ({ mem: Array.from(rng.mem as Uint8Array), index: rng.index as number });
+ export function setRngState(s: { mem: number[]; index: number }) {
+   rng.mem = Uint8Array.from(s.mem);
+   rng.index = s.index;
+ }
+ 
++// 读档时重新生成随机数表，同原版：原版的表在内存 $0300，不进存档，每次开机用电池里的帧计数 $7410 重新生成；
++// 这个计数游戏中每帧 +1，所以「重开机 + 读档」后的结果和存档时不同，可以 SL
++export function reseedRng() {
++  const s = new Uint8Array(128);
++  crypto.getRandomValues(s);
++  rng.mem = s;
++  rng.index = 0;
++}
++
+ interface RuleUnit {
+   index: number;
+   side: number;
+-- 
+2.52.0
+
+
+From 07f9b5eb1062ea1743a051dd7d0c1567e9ea65f9 Mon Sep 17 00:00:00 2001
+From: BoomingJelly <601444279@qq.com>
+Date: Fri, 23 Oct 2026 16:31:36 +0800
+Subject: [PATCH 2/4] =?UTF-8?q?Ranged-immune=20units:=20show=20the=20origi?=
+ =?UTF-8?q?nal's=20=E3=80=8C=E9=97=B4=E6=8E=A5=E6=94=BB=E5=87=BB=E8=A1=8C?=
+ =?UTF-8?q?=E4=B8=8D=E9=80=9A=EF=BC=81=E3=80=8D=20and=20=E6=97=A0=E6=95=88?=
+ =?UTF-8?q?=20instead=20of=20a=20plain=20MISS?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+The rule was already in place (ability bit 7, distance != 1: no roll, no damage); the event now
+carries it so both battle presentations can show it like the original (screen script 0x20#5C,
+then the defender's reaction). Forecast stays as the original shows it (normal hit/damage).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/remake/battle-scene.ts | 14 ++++++++++++--
+ src/remake/game.ts         | 11 +++++++++--
+ src/remake/rules.ts        |  4 +++-
+ src/remake/ui.ts           |  5 +++--
+ 4 files changed, 27 insertions(+), 7 deletions(-)
+
+diff --git a/src/remake/battle-scene.ts b/src/remake/battle-scene.ts
+index cd4078d..b101dbf 100644
+--- a/src/remake/battle-scene.ts
++++ b/src/remake/battle-scene.ts
+@@ -386,11 +386,21 @@ export class BattleScene {
+     this.shake(a, 2);
+   }
+ 
+-  miss(u: Unit) {
++  miss(u: Unit, label = "MISS") {
+     const a = this.actor(u);
+     const dir = a.side === "left" ? -1 : 1;
+     void tween(0.32 / this.speed(), (t) => { a.dx = dir * 10 * Math.sin(Math.PI * t); });
+-    this.pop(a, "MISS", "miss");
++    this.pop(a, label, "miss");
++  }
++
++  // 旁白（原版窗口里不带说话人的消息，如「间接攻击行不通！」）
++  narrate(text: string) {
++    $(".bs-face", this.root).innerHTML = "";
++    const t = $(".bs-text", this.root);
++    t.textContent = text;
++    t.classList.remove("show");
++    void t.offsetWidth;
++    t.classList.add("show");
+   }
+ 
+   // 击破：慢镜头。闪白、镜头推近被击破的机体，原版的爆炸一团接一团放慢炸开，机体闪烁消失，最后一声大爆炸恢复正常速度
+diff --git a/src/remake/game.ts b/src/remake/game.ts
+index 50aef6d..357ae05 100644
+--- a/src/remake/game.ts
++++ b/src/remake/game.ts
+@@ -1282,7 +1282,7 @@ export class Game implements DrawState {
+           e.to.hp = e.hpAfter;
+           this.renderer.float(e.to, `-${e.damage}`, "danger");
+         } else {
+-          this.renderer.float(e.to, "MISS", "dim");
++          this.renderer.float(e.to, e.nullified ? "无效" : "MISS", "dim");
+         }
+       };
+       if (tl) await this.playTimeline(tl, land);
+@@ -1293,6 +1293,8 @@ export class Game implements DrawState {
+         if (e.hit && !this.skipBattle) this.sfx.hit(sound);
+         await land(0);
+       }
++      // 远程攻击无效：原版先出旁白「间接攻击行不通！」，再是守方的反应
++      if (e.nullified) { this.ui.battleSay(e.to, NULLIFIED_TEXT, false); await wait(0.7 / this.speed()); }
+       this.ui.battleSay(e.to, reactionShout(e.to.pilotId, damageCase(e.hit, e.damage, e.hpAfter, e.to.maxHp)));
+       await this.ui.battleStrike(e, 0.75 / this.speed());
+       // 攻方打完、守方还活着却没有反击：守方说「无法反击」的台词
+@@ -1390,7 +1392,7 @@ export class Game implements DrawState {
+           if (tl?.extraHit) this.extraHitSound();
+           scene.hit(e.to, e.damage, e.hpAfter, e.hpAfter === 0 ? 1 : Math.min(1, (e.damage / e.to.maxHp) * 2));
+         } else {
+-          scene.miss(e.to);
++          scene.miss(e.to, e.nullified ? "无效" : "MISS");
+         }
+       });
+       if (e.hpAfter === 0) {
+@@ -1402,6 +1404,8 @@ export class Game implements DrawState {
+         await wait(0.25 / this.speed());
+       } else {
+         await wait(0.3 / this.speed());
++        // 远程攻击无效：原版先出旁白「间接攻击行不通！」（画面脚本 0x20#5C，不掷骰子），再是守方的反应
++        if (e.nullified) { scene.narrate(NULLIFIED_TEXT); await wait(0.8 / this.speed()); }
+         scene.say(e.to, reactionShout(e.to.pilotId, damageCase(e.hit, e.damage, e.hpAfter, e.to.maxHp)));
+         await wait(0.8 / this.speed());
+       }
+@@ -1979,6 +1983,9 @@ export class Game implements DrawState {
+ 
+ // 变形台词（文本资源 0x37）：当前驾驶员「开机，到位！」（27–29：龙、欧文、路易），
+ // 新形态的驾驶员「盖塔N号点火！变形！」（盖塔 30–32，盖塔G 33–35）。其他机体没有专门台词
++// 远程攻击打到「远程攻击无效」的机体（如第 26 关休的 0x5E）时原版窗口里的消息（模拟器实测）
++const NULLIFIED_TEXT = "间接攻击行不通！";
++
+ // 状态类精神用完后原版显示的系统消息（资源 0x3F 的编号；模拟器里给杰克逐个换精神实测）：
+ // 加速「{机体}的机动性提高 3 ！」、疾风「…提高 5 ！」、瞄准「{机体}的命中率提高 10%！」、必杀「…提高到 100%！」、
+ // 回避「躲开了敌人的攻击！」、防守「我们的损伤减少一半！」、强攻「使它增加攻击力1倍！」、热血「…2倍！」、干扰「敌人的命中率减少一半 ！」
+diff --git a/src/remake/rules.ts b/src/remake/rules.ts
+index fd407c6..f01088a 100644
+--- a/src/remake/rules.ts
++++ b/src/remake/rules.ts
+@@ -220,7 +220,7 @@ export class Rules {
+     const hitOnce = (from: Unit, to: Unit, s: Strike, w: Weapon) => {
+       const r = resolveStrike({ damage: s.damage, hit: s.hit, weaponKind: w.rangeByte & 0xf0 }, toRule(to), { dist, rand });
+       if (r.hit) to.hp = Math.max(0, to.hp - r.damage);
+-      events.push({ from, to, weapon: w, hit: r.hit, damage: r.hit ? r.damage : 0, hpAfter: to.hp });
++      events.push({ from, to, weapon: w, hit: r.hit, damage: r.hit ? r.damage : 0, hpAfter: to.hp, nullified: !!r.nullified });
+       return to.hp === 0;
+     };
+     if (hitOnce(attacker, defender, f.attack, weapon)) return events;
+@@ -377,6 +377,8 @@ export interface BattleEvent {
+   hit: boolean;
+   damage: number;
+   hpAfter: number;
++  // 守方「远程攻击无效」（特殊能力最高位、距离 ≠ 1）：不掷骰子直接无效，原版显示「间接攻击行不通！」
++  nullified?: boolean;
+ }
+ 
+ // AI 选好的攻击：先移动到 to，再用 weapon 打 target
+diff --git a/src/remake/ui.ts b/src/remake/ui.ts
+index b0013d1..760cddd 100644
+--- a/src/remake/ui.ts
++++ b/src/remake/ui.ts
+@@ -566,11 +566,12 @@ export class UI {
+   }
+ 
+   // 战斗台词：显示在说话一方的卡片下方，直到下一句
+-  battleSay(u: Unit, text: string | null) {
++  // named = false：旁白（不带驾驶员名字），显示在 u 那一栏
++  battleSay(u: Unit, text: string | null, named = true) {
+     if (!text) return;
+     const box = $("#battle").querySelector(`[data-unit="${u.id}"] .bt-say`) as HTMLElement | null;
+     if (!box) return;
+-    box.textContent = `${u.pilotName ? `${u.pilotName}：` : ""}${text}`;
++    box.textContent = `${named && u.pilotName ? `${u.pilotName}：` : ""}${text}`;
+     box.classList.remove("show");
+     void box.offsetWidth;
+     box.classList.add("show");
+-- 
+2.52.0
+
+
+From c32f0d1cabf25ca915bdb754213640193b544456 Mon Sep 17 00:00:00 2001
+From: BoomingJelly <601444279@qq.com>
+Date: Sat, 24 Oct 2026 11:23:53 +0800
+Subject: [PATCH 3/4] Interlude songs ($C0+n) play once and resume the phase
+ music, like the original driver
+
+The reinforcement jingle ($CD) used to loop for the rest of the enemy phase.
+The original driver ($C81F) doesn't store $C0+n songs in $52 and replays $52
+when they end; measured in the emulator: song 13 plays 822 frames, then back.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/remake/events.ts |  8 +++++---
+ src/remake/game.ts   |  6 +++---
+ src/remake/music.ts  | 40 ++++++++++++++++++++++++++++++++--------
+ 3 files changed, 40 insertions(+), 14 deletions(-)
+
+diff --git a/src/remake/events.ts b/src/remake/events.ts
+index 51f1f67..767866a 100644
+--- a/src/remake/events.ts
++++ b/src/remake/events.ts
+@@ -21,7 +21,8 @@ export interface EventApi {
+   addUnit(unit: Unit): Promise<void>;
+   removeUnit(unit: Unit): Promise<void>;
+   wait(seconds: number): Promise<void>;
+-  music(kind: "player" | "enemy" | "now", song: number | "stop" | "restore"): void;
++  // interlude：插曲（原版 $C0+n），放一遍后自动接回之前的曲子
++  music(kind: "player" | "enemy" | "now", song: number | "stop" | "restore", interlude?: boolean): void;
+   finish(result: "clear" | "gameover" | "ending"): Promise<void>;
+   // 地图商店（data/parts.json 的 shops 第 n 项），关店后返回
+   openShop(shop: number, unit: Unit): Promise<void>;
+@@ -314,14 +315,15 @@ export class StageEvents implements ScriptHost {
+   }
+   money(amount: number) { this.api.money.value += amount; }
+ 
+-  // 原版换曲代码：$80+n / $C0+n 放第 n 首；FA 停止，FB 恢复当前回合曲，FC / FD 我方 / 敌方回合曲
++  // 原版换曲代码：$80+n 换成第 n 首；$C0+n 插播第 n 首（音乐驱动 $C81F 不记进 $52，放完一遍自动接回 $52 那首，
++  // 援军出现的 $CD 就是这样）；FA 停止，FB 恢复当前回合曲，FC / FD 我方 / 敌方回合曲
+   bgm(kind: "player" | "enemy" | "now", track: number) {
+     if (kind !== "now") { this.api.music(kind, track & 0x3f); return; }
+     if (track === 0xfa) this.api.music("now", "stop");
+     else if (track === 0xfb) this.api.music("now", "restore");
+     else if (track === 0xfc) this.api.music("player", "restore");
+     else if (track === 0xfd) this.api.music("enemy", "restore");
+-    else this.api.music("now", track & 0x3f);
++    else this.api.music("now", track & 0x3f, track >= 0xc0);
+   }
+ 
+   async wait(frames: number) { await this.api.wait(frames / 60); }
+diff --git a/src/remake/game.ts b/src/remake/game.ts
+index 357ae05..d792ca6 100644
+--- a/src/remake/game.ts
++++ b/src/remake/game.ts
+@@ -142,7 +142,7 @@ export class Game implements DrawState {
+       addUnit: (u) => this.addUnit(u),
+       removeUnit: (u) => this.removeUnit(u),
+       wait: (s) => wait(s / this.speed()),
+-      music: (kind, song) => this.scriptMusic(kind, song),
++      music: (kind, song, interlude) => this.scriptMusic(kind, song, interlude),
+       finish: (r) => this.finishStage(r),
+       openShop: (n) => this.openShop(n),
+       refreshUnit: (u) => this.refreshUnit(u),
+@@ -205,7 +205,7 @@ export class Game implements DrawState {
+   }
+ 
+   // 原版换曲代码交给音乐模块
+-  private scriptMusic(kind: "player" | "enemy" | "now", song: number | "stop" | "restore") {
++  private scriptMusic(kind: "player" | "enemy" | "now", song: number | "stop" | "restore", interlude = false) {
+     if (song === "stop") { this.music.stop(); return; }
+     // playerBgm / enemyBgm 只记下回合曲（原版 $7529 / $752A），到那一方的回合开始时才换
+     if (kind !== "now") {
+@@ -213,7 +213,7 @@ export class Game implements DrawState {
+       else this.songs[kind] = song;
+       return;
+     }
+-    this.music.play(song === "restore" ? this.songs[this.phase] : song);
++    this.music.play(song === "restore" ? this.songs[this.phase] : song, { interlude });
+   }
+ 
+   async start() {
+diff --git a/src/remake/music.ts b/src/remake/music.ts
+index 58e1109..e1681ae 100644
+--- a/src/remake/music.ts
++++ b/src/remake/music.ts
+@@ -64,7 +64,12 @@ export class Music {
+     // 换版本：当前曲子用新版本从头放
+     if (s.musicStyle !== this.style) {
+       this.style = s.musicStyle;
+-      if (this.wanted !== null) { const id = this.wanted; this.wanted = null; this.play(id); }
++      if (this.wanted !== null) {
++        const id = this.wanted, once = this.wantedOnce, after = this.after;
++        this.wanted = null;
++        this.play(id, { once });
++        this.after = after;
++      }
+     }
+   }
+ 
+@@ -94,17 +99,23 @@ export class Music {
+     });
+   }
+ 
+-  // 现在要放的曲子（战斗音乐放完后接回它）
++  // 现在要放的曲子（战斗音乐放完后接回它）。插曲放到一半时算它要接回的那首
+   get playing() {
+-    return this.wanted;
++    return this.after ? this.after.resume : this.wanted;
+   }
+ 
++  // 正在放的插曲放完后接回哪首（原版音乐驱动的 $52）
++  private after: { resume: number | null } | null = null;
++
+   // 播放某首；正在放的就是这首时什么也不做
+   // fade：旧曲淡出秒数；once：只放一遍不循环（关卡标题那种短曲）
+-  play(id: number, opts: { fade?: number; once?: boolean } = {}) {
+-    if (this.wanted === id) return;
++  // interlude：插曲，放一遍后从头接回之前的曲子（插曲接插曲时接回最早那首）；同一首插曲再放会重新开始
++  play(id: number, opts: { fade?: number; once?: boolean; interlude?: boolean } = {}) {
++    const after = opts.interlude ? { resume: this.playing } : null;
++    if (this.wanted === id && !after) return;
+     this.wanted = id;
+-    this.wantedOnce = !!opts.once;
++    this.wantedOnce = !!opts.once || !!after;
++    this.after = after;
+     this.stopJingle();
+     this.fadeOut(opts.fade);
+     // 还不能出声时也先下载解码好，一解锁就能马上放
+@@ -115,6 +126,7 @@ export class Music {
+ 
+   stop() {
+     this.wanted = null;
++    this.after = null;
+     this.stopJingle();
+     this.fadeOut();
+   }
+@@ -134,8 +146,9 @@ export class Music {
+   async jingle(id: number) {
+     const track = tracks.get(id);
+     if (!track || !this.ctx || !this.bus || this.ctx.state !== "running") return;
+-    const resume = this.wanted;
++    const resume = this.playing;
+     this.wanted = null;
++    this.after = null;
+     this.fadeOut(0.1);
+     this.stopJingle();
+     let buffer: AudioBuffer;
+@@ -191,7 +204,18 @@ export class Music {
+     const gain = this.ctx.createGain();
+     src.connect(gain).connect(this.bus);
+     src.start();
+-    src.onended = () => { if (this.current?.src === src) this.current = null; };
++    // 插曲只放一遍（录音在循环点后面还多录了一段，要截掉），放完接回原来的曲子
++    const after = this.after;
++    if (after && track.loop) src.stop(this.ctx.currentTime + track.loop.end - track.loop.start);
++    src.onended = () => {
++      if (this.current?.src !== src) return;
++      this.current = null;
++      if (after && this.after === after && this.wanted === id) {
++        this.after = null;
++        this.wanted = null;
++        if (after.resume !== null) this.play(after.resume);
++      }
++    };
+     this.current = { id, src, gain, startedAt: this.ctx.currentTime };
+   }
+ }
+-- 
+2.52.0
+
+
+From 80d5b6f3f0ff6d46abf628e6a9458dbb6ad5deb5 Mon Sep 17 00:00:00 2001
+From: BoomingJelly <601444279@qq.com>
+Date: Mon, 26 Oct 2026 10:28:51 +0800
+Subject: [PATCH 4/4] =?UTF-8?q?After=20a=20clear,=20go=20to=20the=20origin?=
+ =?UTF-8?q?al's=20=E6=9A=82=E5=81=9C=20hub=20instead=20of=20a=20result=20c?=
+ =?UTF-8?q?ard;=20=E6=A0=BC=E7=BA=B3=E5=BA=93=E6=95=B4=E5=A4=87=20and=20be?=
+ =?UTF-8?q?tween-stage=20saves=20live=20there?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ docs/design.md             |   6 +-
+ src/remake/data.ts         |   6 +-
+ src/remake/game.ts         |  58 ++++++----
+ src/remake/hub.ts          | 222 +++++++++++++++++++++++++++++++++++++
+ src/remake/intermission.ts |  15 ++-
+ src/remake/main.ts         |  13 ++-
+ src/remake/saves.ts        |  26 ++++-
+ src/remake/shop.ts         |   2 +-
+ src/remake/sortie.ts       |  29 +++--
+ src/remake/style.css       |  32 +++++-
+ src/remake/title.ts        |   6 +-
+ 11 files changed, 352 insertions(+), 63 deletions(-)
+ create mode 100644 src/remake/hub.ts
+
+diff --git a/docs/design.md b/docs/design.md
+index e8ce5f3..29d10d4 100644
+--- a/docs/design.md
++++ b/docs/design.md
+@@ -136,7 +136,7 @@
+ 
+ ### 6.1 去掉黑屏和停顿
+ - 状态、精神、武器等窗口直接叠在地图上滑出，不切换整个画面
+-- 必须切场景的地方（进战斗、进间章）用 0.15–0.3 秒淡入淡出
++- 必须切场景的地方（进战斗、进暂停画面）用 0.15–0.3 秒淡入淡出
+ - 地图平滑滚动
+ 
+ ### 6.2 输入响应
+@@ -171,7 +171,8 @@
+ - 地图上随时中断存档
+ - 多存档位，带截图、关卡名、回合数
+ 
+-### 6.6 间章与界面
++### 6.6 关间与界面
++- 过关后照原版进「暂停」画面（存储数据 / 向下一站前进），重制版加「格纳库整备」
+ - 改造界面显示改造前后数值对比
+ - 出击选择可按等级、HP、击坠数排序
+ - 机体、角色图鉴
+@@ -263,3 +264,4 @@ P0 阶段用模拟器把原版完整玩一遍，记录每一处影响体验的
+ | 2026-10-23 | 自动测试的我方 AI（autopilot.ts）：从脚本读出每关目标（不在了就失败的人、打倒就过关的头目、撤离出口），撤离、修理、伤重撤退、挑最划算的攻击、去拦逼近要保护的人的敌人。直接从第 N 关开始测时，名册按前面各关的入队 / 离队 / 换机体模拟，等级比敌人平均高 5、改造各 5 段 |
+ | 2026-10-23 | 母舰搭载 / 起飞照原版（模拟器实测，docs/notes-rules.md「母舰」）：名册 0 号是母舰；我方停到母舰格上「搭载」进舱，回合开始回复 30% HP；母舰移动前的菜单有「起飞」，选舱里的机体从母舰格出发移动，先喊原版的出击台词（bank 10 $89B5 的表，data/launch-shouts.json）；母舰被击坠时舱里的一起被击坠。测试 AI 伤重时也会进舱、回到八成血再起飞 |
+ | 2026-10-23 | 修正开局名册：原版名册 2 号是龙、4 号是由美（模拟器读 $743C），旧版 roster.json 弄反了，导致第 1 关两人位置互换、第 4 关过关时错把龙赶走（原版走的是由美），第 6 关卡尔的劝降没人能触发。旧存档和带过关的名册读进来时自动改正（data.ts fixLegacyRoster） |
++| 2026-10-26 | 过关后不再弹「胜利」结果卡和间章：照原版（模拟器第 1 → 2 关）进「暂停」画面，剧情曲 9 号，菜单 格纳库整备（重制版新增，原间章的改造）/ 存储数据 / 向下一站前进，信息栏 最新数据、平均水平、资金，查里的台词（资源 3F #31–35）。存储数据可以存「关间存档」，读档回到暂停画面；向下一站前进 → 出击选择 → 查里「加油！」→ 世界地图。平均水平暂按名册显示等级取平均向下取整，还没对照原版算法 |
+diff --git a/src/remake/data.ts b/src/remake/data.ts
+index 63bd653..14603b1 100644
+--- a/src/remake/data.ts
++++ b/src/remake/data.ts
+@@ -93,7 +93,7 @@ export interface Unit {
+   spirits: Spirit[];
+   // 机师特性（重制版新增）
+   trait: Trait | null;
+-  // 间章里的改造等级（重制版新增，见 intermission.ts）
++  // 格纳库整备里的改造等级（重制版新增，见 intermission.ts）
+   upgrades?: Upgrades;
+   // 强化零件加的能力（跟着名册走，见 RosterMember.parts）
+   parts?: PartBonus;
+@@ -151,7 +151,7 @@ function upgradeWeapon(w: Weapon, up?: Upgrades): Weapon {
+   return { ...w, power: { air: add(w.power.air), land: add(w.power.land), sea: add(w.power.sea) } };
+ }
+ 
+-// 间章里看的数值：名册里这个人现在（带改造）的能力和武器火力（火力 = 武器 + 强度，同资料页）
++// 格纳库整备里看的数值：名册里这个人现在（带改造）的能力和武器火力（火力 = 武器 + 强度，同资料页）
+ export function memberPreview(m: RosterMember, up: Upgrades = m.upgrades ?? { body: 0, weapon: 0 }) {
+   const def = units.get(m.unit)!, pilot = pilots.get(m.pilot)!;
+   const st = computeStats(def, pilot, m.level, curves);
+@@ -440,7 +440,7 @@ export function stageLineup(number: number, rosterMembers: RosterMember[]) {
+ }
+ 
+ // 开发测试用：直接从第 n 关开始时，模拟一路打过来的名册。把前面各关脚本里的入队、离队、换机体按顺序走一遍
+-// （劝降这类看玩家选择的不算）。像一个正常练级、用间章改造的玩家：等级至少比这一关敌人的平均等级高 5，
++// （劝降这类看玩家选择的不算）。像一个正常练级、用格纳库改造的玩家：等级至少比这一关敌人的平均等级高 5，
+ // 机体、武器各改 5 段（只拉到敌人平均等级、不改造的话，后半程连主力都打不过头目）
+ export function campaignRoster(n: number): RosterMember[] {
+   const team = new Map(INITIAL_ROSTER.map((m) => [m.member, { ...m }]));
+diff --git a/src/remake/game.ts b/src/remake/game.ts
+index d792ca6..016f0c8 100644
+--- a/src/remake/game.ts
++++ b/src/remake/game.ts
+@@ -1,22 +1,21 @@
+ // 游戏流程：我方回合（移动、攻击、精神、待机）、敌方回合、剧情。
+ // 战斗、命中、伤害、经验等规则在 rules.ts 里调用原版规则代码；
+ // 关卡事件（对话、援军、胜负、过关）和敌人 AI 由原版脚本驱动，见 events.ts。
+-import { applyLevel, expProgress, hasStage, expToNext, formIndexOf, formsOf, isCarrier, launchShout, mechName, onMap, pilotForForm, transformUnit, type PersuadeEntry, type Stage, type Unit, type Weapon } from "./data.ts";
++import { applyLevel, expProgress, hasStage, expToNext, formIndexOf, formsOf, isCarrier, launchShout, mechName, onMap, pilotForForm, transformUnit, type PersuadeEntry, type RosterMember, type Stage, type Unit, type Weapon } from "./data.ts";
+ import { StageEvents } from "./events.ts";
+ import { key, pathTo, rangeFrom, reachable, inBounds, MOVE_TYPE_ROW, type Point, type Reach } from "./grid.ts";
+ import type { Action } from "./input.ts";
+ import type { DrawState, Overlay, Renderer } from "./render.ts";
+ import type { GrowthStats, UI, MenuItem, StatusTab } from "./ui.ts";
+ import { Rules, SPIRIT_FLAG, isRepair, rand, rngState, reseedRng, type BattleEvent, type Forecast } from "./rules.ts";
+-import { listSaves, readSave, requestLoad, requestNextStage, writeSave, SAVE_VERSION, type SaveData, type SlotId } from "./saves.ts";
++import { describeSave, listSaves, readSave, requestLoad, requestNextStage, writeSave, SAVE_VERSION, type SaveData, type SlotId } from "./saves.ts";
+ import { strikeSound, type Sfx } from "./sfx.ts";
+ import { MUSIC, type Music } from "./music.ts";
+ import { settings, TEXT_SPEEDS } from "./settings.ts";
+ import { attackShout, damageCase, reactionShout } from "./shouts.ts";
+ import { traitOf, type Trait } from "./traits.ts";
+ import { levelForExp } from "./stats.ts";
+-import { showIntermission } from "./intermission.ts";
+-import { showSortie } from "./sortie.ts";
++import { averageLevel, showHub } from "./hub.ts";
+ import { showShop } from "./shop.ts";
+ import { PARTS, SHOPS, STAT_LABEL, applyStat, emptyItems, pickColumn, usableOn, type Part } from "./parts.ts";
+ import { AutoPilot } from "./autopilot.ts";
+@@ -305,6 +304,7 @@ export class Game implements DrawState {
+       turn: this.turn,
+       title: `第${this.stage.number}关${story ? ` ${story.subtitle}` : ""}`,
+       thumb: this.renderer.thumbnail(),
++      level: averageLevel(this.currentRoster()),
+     });
+     if (slot !== "auto") this.ui.toast("已存档");
+   }
+@@ -340,7 +340,7 @@ export class Game implements DrawState {
+       const m = metas.find((x) => x.slot === slot);
+       return {
+         label: `存档 ${slot}`,
+-        detail: m ? `第${m.stage}关 第${m.turn}回合` : "空",
++        detail: m ? describeSave(m) : "空",
+         run: async () => {
+           try { await this.saveTo(slot); } catch (e) { console.warn(e); this.ui.toast("存档失败"); }
+           this.setMode("browse");
+@@ -355,7 +355,7 @@ export class Game implements DrawState {
+     const metas = await listSaves();
+     const items: MenuItem[] = metas.map((m) => ({
+       label: m.slot === "auto" ? "自动存档" : `存档 ${m.slot}`,
+-      detail: `第${m.stage}关 第${m.turn}回合`,
++      detail: describeSave(m),
+       run: () => requestLoad(m.slot),
+     }));
+     if (!items.length) { this.ui.toast("还没有存档"); onCancel(); return; }
+@@ -372,7 +372,7 @@ export class Game implements DrawState {
+         this.inStartMenu = true;
+         this.setMode("menu");
+         this.ui.openMenu([
+-          { label: "继续", detail: `第${latest.stage}关 第${latest.turn}回合`, run: () => requestLoad(latest.slot) },
++          { label: "继续", detail: describeSave(latest), run: () => requestLoad(latest.slot) },
+           { label: "读档", run: () => void this.openLoadMenu(show) },
+           { label: "新游戏", run: () => { this.inStartMenu = false; resolve(); void this.start(); } },
+         ], innerWidth / 2 - 90, innerHeight / 2 - 60, show);
+@@ -1654,32 +1654,42 @@ export class Game implements DrawState {
+     this.setMode("over");
+     this.ui.closeMenu(false);
+     this.ui.hideForecast();
+-    const lines = [`回合数　${this.turn}`, `资金　${this.money.value * 10}G`];
+     await wait(0.6);
+     // 过关：带着名册进下一关（等级、经验、当前形态都带过去；被击破的也回来，和原版一样修好再出击）
+     const nextStage = this.stage.number + 1;
+     if (result === "clear" && hasStage(nextStage)) {
+-      const roster = this.stage.roster.map((m) => ({ ...m }));
+-      for (const u of this.units) {
+-        if (u.side !== "player" || u.npc || u.roster == null) continue;
+-        const m = roster.find((r) => r.member === u.roster);
+-        if (m) Object.assign(m, { unit: u.unitId, pilot: u.pilotId, level: u.levelIndex, exp: u.exp, kills: u.kills ?? 0, parts: u.parts });
+-      }
+-      const go = (benched?: number[]) => requestNextStage({ stage: nextStage, roster, money: this.money.value, items: this.items, benched, flags: this.events.globalFlags() });
+-      // 自动测试带 &chain：不进间章，自己接着打下一关
+-      if (chain) { this.ui.showResult(true, lines, () => go(), `进入第 ${nextStage} 关`); setTimeout(go, 800); return; }
+-      // 过关 → 间章（改造）→ 出击选择 → 出击下一关
+-      this.ui.showResult(true, lines, async () => {
+-        this.ui.hideResult();
+-        const settingsOpen = () => !!(document.getElementById("settings") as HTMLDialogElement | null)?.open;
+-        await showIntermission({ roster, money: this.money, cleared: this.stage.number, sfx: this.sfx, settingsOpen });
+-        go(await showSortie({ stage: nextStage, title: STAGE_STORY[nextStage]?.title ?? "", roster, sfx: this.sfx, settingsOpen }));
+-      }, "进入间章");
++      const next = { stage: nextStage, roster: this.currentRoster(), items: this.items, flags: this.events.globalFlags() };
++      // 自动测试带 &chain：不进暂停画面，自己接着打下一关
++      if (chain) { setTimeout(() => requestNextStage({ ...next, money: this.money.value }), 800); return; }
++      // 过关 → 暂停画面（格纳库整备 / 存储数据 / 向下一站前进 → 出击选择）→ 出击下一关
++      await this.ui.fade(true, 0.4);
++      await this.hub(next);
+       return;
+     }
++    const lines = [`回合数　${this.turn}`, `资金　${this.money.value * 10}G`];
+     this.ui.showResult(result !== "gameover", lines, () => location.reload(), result === "gameover" ? "回到标题" : "再玩一次");
+   }
+ 
++  // 名册带上地图上我方单位现在的样子（等级、经验、形态、击坠数、零件）
++  private currentRoster() {
++    const roster = this.stage.roster.map((m) => ({ ...m }));
++    for (const u of this.units) {
++      if (u.side !== "player" || u.npc || u.roster == null) continue;
++      const m = roster.find((r) => r.member === u.roster);
++      if (m) Object.assign(m, { unit: u.unitId, pilot: u.pilotId, level: u.levelIndex, exp: u.exp, kills: u.kills ?? 0, parts: u.parts });
++    }
++    return roster;
++  }
++
++  // 关与关之间的暂停画面（hub.ts）：过关后、读关间存档后都从这里进下一关。原版这里放剧情曲（9 号）
++  async hub(next: { stage: number; roster: RosterMember[]; items: number[]; flags: number[] }) {
++    this.setMode("over");
++    this.music.play(STORY_BGM);
++    const settingsOpen = () => !!(document.getElementById("settings") as HTMLDialogElement | null)?.open;
++    const benched = await showHub({ ...next, money: this.money, sfx: this.sfx, settingsOpen });
++    requestNextStage({ ...next, money: this.money.value, benched });
++  }
++
+   // ---------- 目标选择 ----------
+   private startPick(mode: "target" | "allyTarget", candidates: Unit[], opts: Omit<TargetPick, "candidates" | "index">) {
+     this.pick = { candidates, index: 0, ...opts };
+diff --git a/src/remake/hub.ts b/src/remake/hub.ts
+new file mode 100644
+index 0000000..6bada97
+--- /dev/null
++++ b/src/remake/hub.ts
+@@ -0,0 +1,222 @@
++// 关与关之间的「暂停」画面（原版过关剧情之后，模拟器里对照过第 1 → 2 关）：
++// 「暂停」标题、菜单（存储数据 / 向下一站前进）、最新数据、平均水平、查里的对话窗口（资源 3F #31–35 的台词）。
++// 重制版在菜单最前面加「格纳库整备」（intermission.ts 的改造），信息栏多一格资金。
++// 向下一站前进 → 出击选择（sortie.ts）→ 查里「加油！」→ 返回待命的名册号，由调用方进下一关。
++// 存储数据 → 3 个存档位（数据 n / 平均水平，或没有数据）→ 「储存在哪？」「可以替换旧数据吗？」YES/NO →「储存结束。」→ 回到暂停画面。
++// 存下的是「关间存档」（saves.ts HubSave），读档回到这个画面。
++import type { RosterMember } from "./data.ts";
++import { memberPreview } from "./data.ts";
++import { showIntermission } from "./intermission.ts";
++import { showSortie } from "./sortie.ts";
++import { describeSave, listSaves, writeSave, SAVE_VERSION, type HubSave, type SaveMeta } from "./saves.ts";
++import { loadScene, portraitUrl, STAGE_STORY } from "./story.ts";
++import { settings } from "./settings.ts";
++import type { Sfx } from "./sfx.ts";
++
++// 查里（驾驶员 5）在资源 3F 里的台词
++const CHARLIE = 5;
++const LINE = { hello: 31, go: 32, where: 33, replace: 34, saved: 35 } as const;
++const SLOTS = [1, 2, 3] as const;
++
++// 名册平均等级（原版信息栏「平均水平」）
++export function averageLevel(roster: RosterMember[]) {
++  if (!roster.length) return 1;
++  return Math.floor(roster.reduce((s, m) => s + memberPreview(m).level, 0) / roster.length);
++}
++
++export function showHub(opts: {
++  // 下一关
++  stage: number;
++  roster: RosterMember[];
++  money: { value: number };
++  items: number[];
++  flags: number[];
++  sfx: Sfx;
++  settingsOpen: () => boolean;
++}): Promise<number[]> {
++  const { roster, money, sfx } = opts;
++  const root = document.getElementById("intermission")!;
++  const face = portraitUrl(CHARLIE);
++  const line = (k: keyof typeof LINE) => loadScene({ res: "3F", index: LINE[k], who: CHARLIE })[0];
++  const MENU = ["格纳库整备", "存储数据", "向下一站前进"];
++  let row = 0;
++  let say = line("hello");
++  // top：暂停菜单；slots：选存档位；ask：问要不要覆盖；said：说完一句等按键；sub：改造 / 出击选择开着
++  let view: "top" | "slots" | "ask" | "said" | "sub" = "top";
++  // 上半部分显示暂停菜单还是存档位
++  let panel: "menu" | "slots" = "menu";
++  let metas: SaveMeta[] = [];
++  let slot = 0;
++  let yes = true;
++  let afterSaid: () => void = () => {};
++  // 最新数据：最后存的手动存档位（没存过时原版也显示 1）
++  let latest = 1;
++
++  return new Promise<number[]>((resolve) => {
++    const show = () => { root.hidden = false; root.classList.add("hub"); };
++    const close = () => {
++      removeEventListener("keydown", onKey, true);
++      root.hidden = true;
++      root.classList.remove("hub");
++      root.innerHTML = "";
++    };
++
++    const refreshSaves = async () => {
++      metas = (await listSaves()).filter((m) => m.slot !== "auto");
++      const last = metas.reduce<SaveMeta | null>((a, b) => (!a || b.savedAt > a.savedAt ? b : a), null);
++      if (last) latest = last.slot as number;
++    };
++
++    const hangar = async () => {
++      view = "sub";
++      root.classList.remove("hub");
++      await showIntermission({ roster, money, sfx, settingsOpen: opts.settingsOpen });
++      view = "top";
++      show();
++      render();
++    };
++
++    const openSaves = async () => {
++      view = "sub";
++      await refreshSaves();
++      view = "slots";
++      panel = "slots";
++      slot = latest - 1;
++      say = line("where");
++      render();
++    };
++
++    const pickSlot = (i: number) => {
++      slot = i;
++      if (metas.some((m) => m.slot === SLOTS[i])) {
++        view = "ask";
++        yes = true;
++        say = line("replace");
++        render();
++      } else void save();
++    };
++
++    const save = async () => {
++      view = "sub";
++      const n = SLOTS[slot];
++      const data: HubSave = {
++        version: SAVE_VERSION, kind: "hub", stage: opts.stage,
++        roster: structuredClone(roster), money: money.value, items: [...opts.items], flags: [...opts.flags],
++      };
++      try {
++        await writeSave(n, data, { kind: "hub", stage: opts.stage, turn: 0, title: STAGE_STORY[opts.stage]?.title ?? "", thumb: "", level: averageLevel(roster) });
++      } catch (e) { console.warn("存档失败", e); }
++      await refreshSaves();
++      latest = n;
++      sfx.ui("ok");
++      say = line("saved");
++      view = "said";
++      afterSaid = () => { view = "top"; panel = "menu"; row = 1; say = line("hello"); render(); };
++      render();
++    };
++
++    const advance = async () => {
++      view = "sub";
++      root.classList.remove("hub");
++      const benched = await showSortie({ stage: opts.stage, title: STAGE_STORY[opts.stage]?.title ?? "", roster, sfx, settingsOpen: opts.settingsOpen });
++      show();
++      if (!benched) { view = "top"; render(); return; }
++      // 「加油！」停一下自动走（按键 / 点一下提前）
++      say = line("go");
++      view = "said";
++      let gone = false;
++      afterSaid = () => { if (gone) return; gone = true; close(); resolve(benched); };
++      setTimeout(afterSaid, 1200);
++      render();
++    };
++
++    const runMenu = (i: number) => {
++      sfx.ui("ok");
++      if (i === 0) void hangar();
++      else if (i === 1) void openSaves();
++      else void advance();
++    };
++
++    const slotWin = (i: number) => {
++      const m = metas.find((x) => x.slot === SLOTS[i]);
++      const on = (view === "slots" || view === "ask") && i === slot;
++      return `
++        <button class="hb-win hb-slot${on ? " on" : ""}" data-s="${i}">
++          <span class="hb-tab">SAVE DATA ${SLOTS[i]}</span>
++          ${m ? `<span class="hb-slot-row"><span>${describeSave(m)}</span>${m.level ? `<span>平均水平<b>${m.level}</b></span>` : ""}</span>`
++            : `<span class="hb-slot-row empty">没有数据</span>`}
++        </button>`;
++    };
++
++    const render = () => {
++      if (view === "sub") return;
++      const top = panel === "slots"
++        ? `<div class="hb-slots">${SLOTS.map((_, i) => slotWin(i)).join("")}</div>`
++        : `
++          <div class="hb-win hb-head">暂停</div>
++          <div class="hb-win hb-menu">
++            ${MENU.map((label, i) => `<button class="${i === row && view === "top" ? "on" : ""}" data-i="${i}">${label}</button>`).join("")}
++          </div>
++          <div class="hb-info">
++            <div class="hb-win"><span>最新数据</span><span>数据<b>${latest}</b></span></div>
++            <div class="hb-win"><span>平均水平<b>${averageLevel(roster)}</b></span></div>
++            <div class="hb-win"><span>资金<b>${money.value * 10}G</b></span></div>
++          </div>`;
++      root.innerHTML = `
++        <div class="hb">
++          ${top}
++          <div class="hb-talk-row">
++            <div class="hb-win hb-talk${view === "said" ? " done" : ""}">
++              <div class="dl-face">${face ? `<img src="${face}" alt="">` : ""}</div>
++              <div class="dl-body"><div class="dl-text">${say.speaker ? `${say.speaker}：` : ""}${say.text}</div></div>
++              <div class="dl-next">▼</div>
++            </div>
++            ${view === "ask" ? `<div class="hb-win hb-yn"><button class="${yes ? "on" : ""}" data-yn="1">YES</button><button class="${yes ? "" : "on"}" data-yn="0">NO</button></div>` : ""}
++          </div>
++        </div>`;
++      root.querySelectorAll<HTMLButtonElement>(".hb-menu button").forEach((b) => {
++        b.onclick = () => { if (view !== "top") return; row = Number(b.dataset.i); runMenu(row); };
++      });
++      root.querySelectorAll<HTMLButtonElement>(".hb-slot").forEach((b) => {
++        b.onclick = () => { if (view !== "slots") return; sfx.ui("ok"); pickSlot(Number(b.dataset.s)); };
++      });
++      root.querySelectorAll<HTMLButtonElement>(".hb-yn button").forEach((b) => {
++        b.onclick = () => { yes = b.dataset.yn === "1"; answer(); };
++      });
++      root.querySelector<HTMLElement>(".hb-talk")!.onclick = () => { if (view === "said") { sfx.ui("ok"); afterSaid(); } };
++    };
++
++    const answer = () => {
++      sfx.ui("ok");
++      if (yes) void save();
++      else { view = "slots"; say = line("where"); render(); }
++    };
++
++    const onKey = (e: KeyboardEvent) => {
++      if (view === "sub" || opts.settingsOpen()) return;
++      const a = settings.actionFor(e.code);
++      if (!a) return;
++      e.preventDefault();
++      e.stopImmediatePropagation();
++      const step = a === "up" ? -1 : a === "down" ? 1 : 0;
++      if (view === "said") { if ((a === "confirm" || a === "cancel") && !e.repeat) { sfx.ui("ok"); afterSaid(); } return; }
++      if (view === "top") {
++        if (step) { row = (row + step + MENU.length) % MENU.length; sfx.ui("move"); render(); }
++        else if (a === "confirm" && !e.repeat) runMenu(row);
++      } else if (view === "slots") {
++        if (step) { slot = (slot + step + SLOTS.length) % SLOTS.length; sfx.ui("move"); render(); }
++        else if (a === "confirm" && !e.repeat) { sfx.ui("ok"); pickSlot(slot); }
++        else if (a === "cancel") { view = "top"; panel = "menu"; say = line("hello"); sfx.ui("move"); render(); }
++      } else if (view === "ask") {
++        if (step || a === "left" || a === "right") { yes = !yes; sfx.ui("move"); render(); }
++        else if (a === "confirm" && !e.repeat) answer();
++        else if (a === "cancel") { yes = false; answer(); }
++      }
++    };
++
++    addEventListener("keydown", onKey, true);
++    show();
++    render();
++    void refreshSaves().then(() => { if (view === "top") render(); });
++  });
++}
+diff --git a/src/remake/intermission.ts b/src/remake/intermission.ts
+index 027afd0..5059f32 100644
+--- a/src/remake/intermission.ts
++++ b/src/remake/intermission.ts
+@@ -1,6 +1,6 @@
+-// 间章（重制版新增，docs/design.md 3.5 / 6.6）：过关之后、下一关之前。用资金改造机体和武器，改造前后数值对比，
+-// 再出击。改造等级记在名册上（RosterMember.upgrades），跟着人走到后面的关卡。
+-// 键盘：↑↓ 选人，←→ 选机体 / 武器，确定改造一段，「菜单」键或点「下一步」进出击选择（sortie.ts）；鼠标直接点。
++// 格纳库整备（重制版新增，docs/design.md 3.5 / 6.6）：关与关之间的暂停画面（hub.ts）里的一项。用资金改造机体和武器，
++// 改造前后数值对比。改造等级记在名册上（RosterMember.upgrades），跟着人走到后面的关卡。
++// 键盘：↑↓ 选人，←→ 选机体 / 武器，确定改造一段，取消 / 「菜单」键或点「返回」回到暂停画面；鼠标直接点。
+ import { MAX_UPGRADE, memberPreview, upgradeCost, type RosterMember } from "./data.ts";
+ import { settings } from "./settings.ts";
+ import type { Sfx } from "./sfx.ts";
+@@ -10,7 +10,6 @@ type Part = "body" | "weapon";
+ export function showIntermission(opts: {
+   roster: RosterMember[];
+   money: { value: number };
+-  cleared: number;
+   sfx: Sfx;
+   settingsOpen: () => boolean;
+ }): Promise<void> {
+@@ -81,13 +80,13 @@ export function showIntermission(opts: {
+       root.innerHTML = `
+         <div class="im-panel">
+           <header>
+-            <div><b>间章</b><small>第 ${opts.cleared} 关结束 · 出击前可以改造机体和武器</small></div>
++            <div><b>格纳库整备</b></div>
+             <div class="im-money">资金 <b>${money.value * 10}G</b></div>
+           </header>
+           <div class="im-list">${cards}</div>
+           <footer>
+-            <span class="im-hint">↑↓ 选机体　←→ 选机体 / 武器　确定 改造一段</span>
+-            <button class="im-go">下一步：出击选择</button>
++            <span></span>
++            <button class="im-go">返回</button>
+           </footer>
+         </div>`;
+       root.querySelectorAll<HTMLButtonElement>(".im-cell").forEach((b) => {
+@@ -105,7 +104,7 @@ export function showIntermission(opts: {
+       if (a === "up" || a === "down") { row = (row + (a === "up" ? -1 : 1) + members.length) % members.length; sfx.ui("move"); render(); }
+       else if (a === "left" || a === "right") { part = part === "body" ? "weapon" : "body"; sfx.ui("move"); render(); }
+       else if (a === "confirm" && !e.repeat) buy(row, part);
+-      else if (a === "menu") { sfx.ui("ok"); done(); }
++      else if (a === "menu" || a === "cancel") { sfx.ui("ok"); done(); }
+     };
+     addEventListener("keydown", onKey, true);
+     render();
+diff --git a/src/remake/main.ts b/src/remake/main.ts
+index f52a2d2..7d9a733 100644
+--- a/src/remake/main.ts
++++ b/src/remake/main.ts
+@@ -17,7 +17,10 @@ async function boot() {
+   const canvas = document.getElementById("map") as HTMLCanvasElement;
+   // 读档是整页重新载入：先看有没有要读的存档，有的话用存档里的关卡、名册和单位
+   const pending = takePendingLoad();
+-  const save = pending !== null && pending !== "new" ? await readSave(pending) : null;
++  const loaded = pending !== null && pending !== "new" ? await readSave(pending) : null;
++  // 关间存档（过关后在暂停画面存的）：读档回到暂停画面，关卡只是摆在后面
++  const hubSave = loaded && "kind" in loaded ? loaded : null;
++  const save = loaded && !("kind" in loaded) ? loaded : null;
+   // 过关进下一关（game.finishStage → requestNextStage）。开发时地址加 ?stage=N 直接从第 N 关开始（初始名册）
+   let next = takeNextStage();
+   // 自动测试连着打（&chain）时，每进一关记一份；改代码触发整页重载也能从这一关接着跑
+@@ -31,7 +34,7 @@ async function boot() {
+   const devLevel = import.meta.env.DEV ? Number(devParams.get("lv")) || 0 : 0;
+   const devBase = devStage && devStage > 1 ? campaignRoster(devStage) : INITIAL_ROSTER;
+   const devRoster = devLevel || devBase !== INITIAL_ROSTER ? devBase.map((m) => ({ ...m, level: Math.max(m.level, devLevel - 1) })) : undefined;
+-  const stage = loadStage(save?.stage ?? next?.stage ?? devStage ?? 1, save?.roster ?? next?.roster ?? devRoster, next?.benched);
++  const stage = loadStage(save?.stage ?? hubSave?.stage ?? next?.stage ?? devStage ?? 1, save?.roster ?? hubSave?.roster ?? next?.roster ?? devRoster, next?.benched);
+   if (save) stage.units.splice(0, stage.units.length, ...save.units);
+   // 旧存档里名册 2 号、4 号弄反了（data.ts fixLegacyRoster），地图上单位的名册号跟着名册改回来
+   if (save) for (const u of stage.units) if (u.side === "player" && !u.npc && (u.roster === 2 || u.roster === 4)) {
+@@ -126,6 +129,12 @@ async function boot() {
+     return;
+   }
+   if (save) await game.resumeFromSave(save);
++  else if (hubSave) {
++    game.money.value = hubSave.money;
++    game.items = [...hubSave.items];
++    await ui.fade(true, 0);
++    await game.hub(hubSave);
++  }
+   else if (next) { game.money.value = next.money; if (next.items) game.items = [...next.items]; await game.start(); }
+   else if (pending === "new" || devStage) await game.start();
+   else {
+diff --git a/src/remake/saves.ts b/src/remake/saves.ts
+index ea0259c..7941d2a 100644
+--- a/src/remake/saves.ts
++++ b/src/remake/saves.ts
+@@ -1,4 +1,4 @@
+-// 存档：自动存档（每个我方回合开始）+ 3 个手动存档位。存在浏览器的 IndexedDB 里
++// 存档：自动存档（每个我方回合开始）+ 3 个手动存档位。手动存档位也可以存关与关之间（暂停画面，hub.ts）的「关间存档」。存在浏览器的 IndexedDB 里
+ // （带截图的存档有几十 KB，localStorage 不够稳）。
+ import type { RosterMember, Unit } from "./data.ts";
+ import type { EventsState } from "./events.ts";
+@@ -24,13 +24,31 @@ export interface SaveData {
+   scouted?: number[];
+ }
+ 
++// 关间存档：过关后在暂停画面存的，读档回到暂停画面。stage 是下一关
++export interface HubSave {
++  version: number;
++  kind: "hub";
++  stage: number;
++  roster: RosterMember[];
++  money: number;
++  items: number[];
++  flags: number[];
++}
++
+ export interface SaveMeta {
+   slot: SlotId;
++  kind?: "hub";
+   savedAt: number;
+   stage: number;
+   turn: number;
+   title: string;
+   thumb: string;
++  // 名册平均等级（暂停画面的存档位显示；旧存档没有）
++  level?: number;
++}
++
++export function describeSave(m: SaveMeta) {
++  return m.kind === "hub" ? `第${m.stage}关 出击前` : `第${m.stage}关 第${m.turn}回合`;
+ }
+ 
+ const DB = "srw2-remake";
+@@ -54,13 +72,13 @@ async function run<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRe
+   });
+ }
+ 
+-export async function writeSave(slot: SlotId, data: SaveData, meta: Omit<SaveMeta, "slot" | "savedAt">) {
++export async function writeSave(slot: SlotId, data: SaveData | HubSave, meta: Omit<SaveMeta, "slot" | "savedAt">) {
+   await run("readwrite", (s) => s.put(data, `data:${slot}`));
+   await run("readwrite", (s) => s.put({ ...meta, slot, savedAt: Date.now() }, `meta:${slot}`));
+ }
+ 
+-export async function readSave(slot: SlotId): Promise<SaveData | null> {
+-  const d = (await run("readonly", (s) => s.get(`data:${slot}`))) as SaveData | undefined;
++export async function readSave(slot: SlotId): Promise<SaveData | HubSave | null> {
++  const d = (await run("readonly", (s) => s.get(`data:${slot}`))) as SaveData | HubSave | undefined;
+   return d && d.version === SAVE_VERSION ? d : null;
+ }
+ 
+diff --git a/src/remake/shop.ts b/src/remake/shop.ts
+index ab55803..736fe3f 100644
+--- a/src/remake/shop.ts
++++ b/src/remake/shop.ts
+@@ -1,7 +1,7 @@
+ // 地图商店（原版第 2、5、8 关等的格子商店，docs/notes-events.md「商店和工具」）：单位走到商店格上选「待命」打开。
+ // 内容照原版：米拉的头像和台词（问候 → 需要什么 → 要买吗 → 还要什么吗 → 道别；钱不够、带不下各一句，乔有自己那套）、
+ // 每家店 4 种零件和价格、零件说明；选一个零件先问「要买吗？」再买。买的零件全队共用，在地图菜单「工具」里用。
+-// 画面换成重制版的面板（和间章共用 #intermission 的样式）。键盘：↑↓ 选零件，确定 选 / 买，取消 不买 / 离开；鼠标直接点
++// 画面换成重制版的面板（和格纳库共用 #intermission 的样式）。键盘：↑↓ 选零件，确定 选 / 买，取消 不买 / 离开；鼠标直接点
+ import { PARTS, MAX_ITEMS, type Shop } from "./parts.ts";
+ import { loadScene, portraitUrl } from "./story.ts";
+ import { settings } from "./settings.ts";
+diff --git a/src/remake/sortie.ts b/src/remake/sortie.ts
+index 10a23f2..25993ab 100644
+--- a/src/remake/sortie.ts
++++ b/src/remake/sortie.ts
+@@ -1,6 +1,6 @@
+-// 出击选择（重制版新增，docs/design.md 4.4 / 6.6）：间章改造之后、进下一关之前。
++// 出击选择（重制版新增，docs/design.md 4.4 / 6.6）：暂停画面（hub.ts）选「向下一站前进」之后、进下一关之前。
+ // 名单是这一关原版的出场名单（data.ts stageLineup），主角和剧情上不能少的人锁定出场，其余可以留下待命。
+-// 可按原版顺序 / 等级 / HP / 击坠数排序。键盘：↑↓ 选人，←→ 换排序，确定 出击 / 待命，「菜单」键或点「出击」开始。
++// 可按原版顺序 / 等级 / HP / 击坠数排序。键盘：↑↓ 选人，←→ 换排序，确定 出击 / 待命，「菜单」键或点「出击」开始，取消回到暂停画面。
+ import { memberPreview, stageLineup, type RosterMember } from "./data.ts";
+ import { settings } from "./settings.ts";
+ import type { Sfx } from "./sfx.ts";
+@@ -12,14 +12,14 @@ const SORTS = [
+   { label: "击坠数", key: (m: RosterMember) => -(m.kills ?? 0) },
+ ];
+ 
+-// 返回没选上的名册号
++// 返回没选上的名册号；取消返回 null
+ export function showSortie(opts: {
+   stage: number;
+   title: string;
+   roster: RosterMember[];
+   sfx: Sfx;
+   settingsOpen: () => boolean;
+-}): Promise<number[]> {
++}): Promise<number[] | null> {
+   const { roster, sfx } = opts;
+   const root = document.getElementById("intermission")!;
+   root.hidden = false;
+@@ -33,14 +33,17 @@ export function showSortie(opts: {
+     return members.map((m, i) => ({ m, i })).sort((a, b) => s.key(a.m) - s.key(b.m) || a.i - b.i).map((x) => x.m);
+   };
+ 
+-  return new Promise<number[]>((resolve) => {
+-    const done = () => {
+-      if (benched.size === members.length) { flash(); return; }
+-      sfx.ui("ok");
++  return new Promise<number[] | null>((resolve) => {
++    const close = (v: number[] | null) => {
+       removeEventListener("keydown", onKey, true);
+       root.hidden = true;
+       root.innerHTML = "";
+-      resolve([...benched]);
++      resolve(v);
++    };
++    const done = () => {
++      if (benched.size === members.length) { flash(); return; }
++      sfx.ui("ok");
++      close([...benched]);
+     };
+     const toggle = (m: RosterMember) => {
+       if (forced.has(m.member)) return;
+@@ -84,8 +87,8 @@ export function showSortie(opts: {
+             ${absent.map((m) => line(m, false, "absent")).join("")}
+           </div>
+           <footer>
+-            <span class="im-hint">↑↓ 选人　←→ 排序　确定 出击 / 待命</span>
+-            <button class="im-go">出击：第 ${opts.stage} 关</button>
++            <button class="im-go so-back">返回</button>
++            <button class="im-go">出击</button>
+           </footer>
+         </div>`;
+       root.querySelectorAll<HTMLButtonElement>(".so-row:not(.absent)").forEach((b) => {
+@@ -98,7 +101,8 @@ export function showSortie(opts: {
+       root.querySelectorAll<HTMLButtonElement>(".so-sort").forEach((b) => {
+         b.onclick = () => { sort = Number(b.dataset.s); row = 0; sfx.ui("move"); render(); };
+       });
+-      (root.querySelector(".im-go") as HTMLButtonElement).onclick = done;
++      (root.querySelector(".im-go:not(.so-back)") as HTMLButtonElement).onclick = done;
++      (root.querySelector(".so-back") as HTMLButtonElement).onclick = () => { sfx.ui("move"); close(null); };
+       root.querySelector(".so-row.on")?.scrollIntoView({ block: "nearest" });
+     };
+ 
+@@ -111,6 +115,7 @@ export function showSortie(opts: {
+       else if (a === "left" || a === "right") { sort = (sort + (a === "left" ? -1 : 1) + SORTS.length) % SORTS.length; row = 0; sfx.ui("move"); render(); }
+       else if (a === "confirm" && !e.repeat) toggle(order()[row]);
+       else if (a === "menu") done();
++      else if (a === "cancel") { sfx.ui("move"); close(null); }
+     };
+     addEventListener("keydown", onKey, true);
+     render();
+diff --git a/src/remake/style.css b/src/remake/style.css
+index 408ff16..4468614 100644
+--- a/src/remake/style.css
++++ b/src/remake/style.css
+@@ -82,7 +82,7 @@ button { text-shadow: inherit; }
+ #map { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; text-shadow: none; }
+ 
+ /* 窗口：原版的样式。从外到里各一个原版像素（这里 2px）：白线、黑线、灰线、米色线，然后灰底；圆角 */
+-#info, #menu, #forecast, #battle, #result .card, #dialog, #toast, #status .st-card, #battle-scene .bs-card, #battle-scene .bs-msg, #growth .gr-card, #settings, #autotest, #intermission .im-panel {
++#info, #menu, #forecast, #battle, #result .card, #dialog, #toast, #status .st-card, #battle-scene .bs-card, #battle-scene .bs-msg, #growth .gr-card, #settings, #autotest, #intermission .im-panel, #intermission .hb-win {
+   --side: var(--ink);
+   --fill-a: var(--fc-fill);
+   border: 0;
+@@ -560,7 +560,7 @@ body.no-mouse #title { cursor: none; }
+ #fade { position: fixed; inset: 0; z-index: 14; background: #000; opacity: 0; pointer-events: none; transition: opacity .5s ease; }
+ #fade.on { opacity: 1; }
+ 
+-/* 间章：改造机体和武器（intermission.ts） */
++/* 格纳库整备：改造机体和武器（intermission.ts） */
+ #intermission { position: fixed; inset: 0; z-index: 30; display: grid; place-items: center; background: var(--scrim); }
+ #intermission .im-panel { --side: var(--player); width: min(980px, calc(100vw - 24px)); max-height: calc(100vh - 32px); display: flex; flex-direction: column; gap: 10px; padding: 16px 18px; }
+ #intermission header, #intermission footer { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+@@ -588,7 +588,7 @@ body.no-mouse #title { cursor: none; }
+ #intermission .im-cost { align-self: flex-end; font: var(--f-num-s); color: var(--label); }
+ #intermission .im-go { all: unset; cursor: pointer; padding: 8px 22px; font: var(--f-body); color: var(--ink); background: var(--fc-fill); border-radius: 4px; box-shadow: var(--fc-box); }
+ #intermission .im-go:hover { color: var(--accent); }
+-/* 出击选择（sortie.ts），和间章共用 #intermission */
++/* 出击选择（sortie.ts），和格纳库共用 #intermission */
+ #intermission .so-count { font: var(--f-body); color: var(--dim); }
+ #intermission .so-count b { font: var(--f-num-m); color: var(--accent); }
+ #intermission .so-count.no { animation: tu-shake .12s linear 3; color: var(--danger); }
+@@ -607,7 +607,7 @@ body.no-mouse #title { cursor: none; }
+ #intermission .so-row.stay .so-tag { color: var(--dim); }
+ #intermission .so-row.absent { cursor: default; opacity: .35; }
+ #intermission .so-row.absent .so-tag { color: var(--dim); }
+-/* 地图商店（shop.ts），和间章共用 #intermission */
++/* 地图商店（shop.ts），和格纳库共用 #intermission */
+ #intermission .im-panel.shop { width: min(640px, calc(100vw - 24px)); }
+ #intermission .sh-talk { display: flex; gap: 12px; align-items: center; }
+ #intermission .sh-face { flex: none; width: 64px; height: 64px; border: 1px solid var(--edge); background: #000; }
+@@ -631,3 +631,27 @@ body.no-mouse #title { cursor: none; }
+   #intermission .im-row { grid-template-columns: 1fr; }
+   #intermission .sh-pick { grid-template-columns: minmax(0, 1fr) 70px 80px; }
+ }
++/* 关与关之间的暂停画面（hub.ts）：原版的排法，黑底上几个窗口——「暂停」、菜单、信息栏、查里的对话窗口 */
++#intermission.hub { background: #000; }
++#intermission .hb { width: min(860px, calc(100vw - 24px)); display: flex; flex-direction: column; gap: 8px; animation: bs-in .3s ease-out; }
++#intermission .hb-head, #intermission .hb-menu { align-self: center; width: min(380px, 100%); }
++#intermission .hb-head { padding: 12px 28px; font: var(--f-title); color: var(--ink); }
++#intermission .hb-menu { display: flex; flex-direction: column; padding: 10px 14px; }
++#intermission .hb-menu button, #intermission .hb-yn button { all: unset; position: relative; padding: 4px 12px 4px 30px; cursor: pointer; font: var(--f-body); color: var(--ink); }
++#intermission .hb-menu button::before, #intermission .hb-yn button::before, #intermission .hb-tab::before { content: ""; position: absolute; left: 8px; top: 50%; width: 14px; height: 14px; margin-top: -7px; background: var(--fc-cursor) center / 14px 14px no-repeat; image-rendering: pixelated; visibility: hidden; }
++#intermission .hb-menu button.on::before, #intermission .hb-yn button.on::before, #intermission .hb-slot.on .hb-tab::before { visibility: visible; }
++#intermission .hb-info { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
++#intermission .hb-info .hb-win { display: flex; flex-direction: column; justify-content: center; gap: 4px; min-height: 84px; padding: 10px 20px; font: var(--f-body); color: var(--ink); }
++#intermission .hb-win b { font: var(--f-num-m); color: var(--accent); margin-left: 16px; }
++#intermission .hb-talk-row { display: flex; align-items: flex-end; gap: 8px; }
++#intermission .hb-talk { position: relative; flex: 1; display: flex; gap: 16px; padding: 14px 18px; }
++#intermission .hb-talk.done { cursor: pointer; }
++#intermission .hb-talk .dl-text { min-height: calc(2 * 1.6em); }
++#intermission .hb-talk.done .dl-next { opacity: 1; animation: blink 1s steps(2) infinite; }
++#intermission .hb-yn { display: flex; flex-direction: column; padding: 8px 10px; }
++#intermission .hb-slots { display: flex; flex-direction: column; gap: 8px; }
++#intermission .hb-slot { position: relative; display: flex; flex-direction: column; gap: 6px; padding: 8px 20px 12px; cursor: pointer; text-align: left; font: var(--f-body); color: var(--ink); }
++#intermission .hb-tab { position: relative; align-self: flex-start; padding: 2px 14px 2px 30px; font: var(--f-en); letter-spacing: 2px; color: var(--ink); box-shadow: 0 2px 0 var(--fc-cream); }
++#intermission .hb-slot-row { display: flex; justify-content: space-between; gap: 16px; padding-left: 30px; }
++#intermission .hb-slot-row.empty { justify-content: center; color: var(--dim); }
++@media (max-width: 560px) { #intermission .hb-info { grid-template-columns: 1fr 1fr; } }
+diff --git a/src/remake/title.ts b/src/remake/title.ts
+index b8344a3..0da9050 100644
+--- a/src/remake/title.ts
++++ b/src/remake/title.ts
+@@ -6,7 +6,7 @@
+ import logoUrl from "../../assets/original/title/logo.png";
+ import type { Music } from "./music.ts";
+ import type { Sfx } from "./sfx.ts";
+-import { describeTime, listSaves, type SaveMeta, type SlotId } from "./saves.ts";
++import { describeSave, describeTime, listSaves, type SaveMeta, type SlotId } from "./saves.ts";
+ import { settings } from "./settings.ts";
+ import { smoothUrl } from "./upscale.ts";
+ 
+@@ -89,7 +89,7 @@ export function showTitle(opts: { music: Music; sfx: Sfx; openSettings: () => vo
+       const saves = await listSaves();
+       const latest = saves.reduce<SaveMeta | null>((a, b) => (!a || b.savedAt > a.savedAt ? b : a), null);
+       show([
+-        { label: "继续", detail: latest ? `第${latest.stage}关 第${latest.turn}回合` : undefined, disabled: !latest, run: () => finish({ kind: "load", slot: latest!.slot }) },
++        { label: "继续", detail: latest ? describeSave(latest) : undefined, disabled: !latest, run: () => finish({ kind: "load", slot: latest!.slot }) },
+         { label: "新游戏", run: () => finish({ kind: "new" }) },
+         { label: "读档", disabled: !saves.length, run: () => loadMenu(saves) },
+         { label: "设置", run: () => opts.openSettings() },
+@@ -98,7 +98,7 @@ export function showTitle(opts: { music: Music; sfx: Sfx; openSettings: () => vo
+     const loadMenu = (saves: SaveMeta[]) => {
+       show(saves.map((m) => ({
+         label: m.slot === "auto" ? "自动存档" : `存档 ${m.slot}`,
+-        detail: `第${m.stage}关 第${m.turn}回合 · ${describeTime(m.savedAt)}`,
++        detail: `${describeSave(m)} · ${describeTime(m.savedAt)}`,
+         thumb: m.thumb || undefined,
+         run: () => finish({ kind: "load", slot: m.slot }),
+       })), () => void mainMenu());
+-- 
+2.52.0
+
